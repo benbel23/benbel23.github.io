@@ -9031,7 +9031,9 @@ return OCRAD;
         }
       }
       // Nom imprimé en haut
-      const nameToks = OCRAD(crop(c.x0 + Math.round(w * 0.05), c.y0 + 1, Math.round(w * 0.72), Math.round(w * 0.13), 5, (r, g, b) => (r + g + b) / 3 < 90, 6)).split(/\s+/).map(clean).filter(t => t.length >= 3);
+      // texte foncé (cartes claires) puis texte clair (cartes Obscurité, Métal… à bandeau sombre)
+      const nameAt = ink => OCRAD(crop(c.x0 + Math.round(w * 0.05), c.y0 + 1, Math.round(w * 0.72), Math.round(w * 0.13), 5, ink, 6)).split(/\s+/).map(clean).filter(t => t.length >= 3);
+      const nameToks = nameAt((r, g, b) => (r + g + b) / 3 < 90).concat(nameAt((r, g, b) => Math.min(r, g, b) > 185));
       // Décision conjointe : candidats proposés par le texte « lignée X », plus ceux qui ont exactement
       // les types des pastilles et la génération lue, même si le texte a été mal déchiffré
       const textScore = r => (rootScores.has(r) ? rootScores.get(r) : 0.8);
