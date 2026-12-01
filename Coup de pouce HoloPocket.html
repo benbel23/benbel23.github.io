@@ -9075,7 +9075,9 @@ return OCRAD;
 (function (root) {
   'use strict';
   const FILL = { x: [36, 36, 40], y: [251, 191, 36], g: [74, 222, 128] };
-  const ARROW = { x: [99, 99, 101], y: [180, 138, 30], g: [52, 156, 90] };
+  // cases grises : ancien thème (gris) et nouveau thème (bleu nuit) ; flèches assorties
+  const FILL_X = [[36, 36, 40], [27, 36, 69]];
+  const ARROW = { x: [[99, 99, 101], [92, 99, 124]], y: [[180, 138, 30]], g: [[52, 156, 90]] };
   const TOL = { x: 9, y: 34, g: 34 };
   const d3 = (r, g, b, c) => Math.abs(r - c[0]) + Math.abs(g - c[1]) + Math.abs(b - c[2]);
   function comps(mask, w, h, minN) {
@@ -9103,7 +9105,7 @@ return OCRAD;
     const W = img.w, H = img.h, d = img.d, mask = new Uint8Array(W * H);
     for (let i = 0; i < W * H; i++) {
       const r = d[i * 4], g = d[i * 4 + 1], b = d[i * 4 + 2];
-      if (d3(r, g, b, FILL.x) <= 16) mask[i] = 1;
+      if (FILL_X.some(c => d3(r, g, b, c) <= 16)) mask[i] = 1;
       else if (d3(r, g, b, FILL.y) <= TOL.y) mask[i] = 2;
       else if (d3(r, g, b, FILL.g) <= TOL.g) mask[i] = 3;
     }
@@ -9138,7 +9140,7 @@ return OCRAD;
     const w = cell.x0 + cell.w - x0, h = cell.y0 + cell.h - y0, m = new Uint8Array(w * h);
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
       const i = ((y0 + y) * W + x0 + x) * 4;
-      if (d3(d[i], d[i + 1], d[i + 2], ac) <= 22) m[y * w + x] = 1;
+      if (ac.some(c => d3(d[i], d[i + 1], d[i + 2], c) <= 22)) m[y * w + x] = 1;
     }
     const { out, lab } = comps(m, w, h, 5);
     if (!out.length) return '';
