@@ -138,6 +138,13 @@ textarea:focus { outline: none; border-color: var(--accent); }
 .cx-pick button[aria-pressed="true"] { background: var(--c); color: #fff; }
 .cx-pick button[aria-pressed="true"] .cx-n { background: rgba(0, 0, 0, .28); }
 .cx-pick .cx-n { background: var(--c); }
+.cx-done { margin-top: 10px; }
+.cx-done[hidden] { display: none; }
+.cx-board { max-width: 560px; margin-top: 10px; display: grid; gap: 8px; }
+.cx-band { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; padding: 10px 14px; border-radius: 12px; background: var(--c); color: #fff; }
+.cx-band strong { flex: 1 1 100%; }
+.cx-band .linkish { color: #fff; opacity: .85; margin-left: auto; padding: 0; }
+.cx-board .cx-grid { margin-top: 0; }
 @media (max-width: 480px) { .cx-cell { min-height: 56px; font-size: .8rem; padding: 20px 6px 8px; } }
 .binder { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; max-width: 560px; background: var(--plante-strong); padding: 12px; border-radius: 16px; }
 .pocket { position: relative; display: flex; flex-direction: column; gap: 2px; background: var(--sheet); border-radius: 10px; padding: 26px 10px 12px; min-height: 120px; }
@@ -9596,21 +9603,40 @@ return OCRAD;
       return el('div', { class: 'group', style: '--c: var(--' + GROUP_COLORS[k] + ')' },
         el('p', { class: 'group-label', text: g.labels.join(', ou ') }), el('p', { class: 'group-names', text: names.join(', ') }));
     }));
-    // la grille du jeu, dans l'ordre des noms (de gauche à droite, ligne par ligne) : chaque case prend la couleur de son groupe
-    const groupOf = i => sols[0].findIndex(g => g.mask & (1 << i));
+    // la grille du jeu, dans l'ordre des noms (de gauche à droite, ligne par ligne) : chaque case prend la couleur de son groupe.
+    // Un groupe validé part en bandeau tout en haut et les autres cases se resserrent dans le même ordre, comme dans le jeu.
+    const sol = sols[0], groupOf = i => sol.findIndex(g => g.mask & (1 << i));
+    if (S.cx.foundFor !== S.cx.text) { S.cx.foundFor = S.cx.text; S.cx.found = []; }
+    const found = S.cx.found.filter(k => k < sol.length);
     let focus = null;
-    const grid = el('div', { class: 'cx-grid', role: 'list', 'aria-label': 'La grille du jeu, colorée par groupe' });
-    const cells = ids.map((id, i) => { const k = groupOf(i);
-      return el('div', { class: 'cx-cell', role: 'listitem', style: '--c: var(--' + GROUP_COLORS[k] + ')', 'data-k': k },
-        el('span', { class: 'cx-n', text: String(k + 1) }), el('span', { text: H.spName(id) })); });
-    grid.append(...cells);
-    const pickers = el('div', { class: 'cx-pick' }, sols[0].map((g, k) => el('button', { type: 'button', style: '--c: var(--' + GROUP_COLORS[k] + ')', 'aria-pressed': 'false',
-      onclick: e => { focus = focus === k ? null : k;
-        pickers.querySelectorAll('button').forEach((b, j) => b.setAttribute('aria-pressed', String(j === focus)));
-        cells.forEach(c => c.classList.toggle('dim', focus !== null && +c.dataset.k !== focus)); } },
-      el('span', { class: 'cx-n', text: String(k + 1) }), g.labels[0])));
+    const board = el('div', { class: 'cx-board' });
+    const pickers = el('div', { class: 'cx-pick' });
+    const done = el('button', { type: 'button', class: 'btn cx-done', hidden: true });
+    const paint = () => {
+      board.textContent = '';
+      found.forEach(k => {
+        const names = []; for (let i = 0; i < 16; i++) if (sol[k].mask & (1 << i)) names.push(H.spName(ids[i]));
+        board.append(el('div', { class: 'cx-band', style: '--c: var(--' + GROUP_COLORS[k] + ')' },
+          el('strong', { text: sol[k].labels[0] }), el('span', { text: names.join(' · ') }),
+          el('button', { type: 'button', class: 'linkish', onclick: () => { found.splice(found.indexOf(k), 1); S.cx.found = found.slice(); save(); paint(); } }, 'Annuler')));
+      });
+      const grid = el('div', { class: 'cx-grid', role: 'list', 'aria-label': 'La grille du jeu, colorée par groupe' });
+      ids.forEach((id, i) => { const k = groupOf(i); if (found.includes(k)) return;
+        grid.append(el('div', { class: 'cx-cell' + (focus !== null && k !== focus ? ' dim' : ''), role: 'listitem', style: '--c: var(--' + GROUP_COLORS[k] + ')' },
+          el('span', { class: 'cx-n', text: String(k + 1) }), el('span', { text: H.spName(id) }))); });
+      board.append(grid);
+      pickers.textContent = '';
+      sol.forEach((g, k) => { if (found.includes(k)) return;
+        pickers.append(el('button', { type: 'button', style: '--c: var(--' + GROUP_COLORS[k] + ')', 'aria-pressed': String(focus === k),
+          onclick: () => { focus = focus === k ? null : k; paint(); } }, el('span', { class: 'cx-n', text: String(k + 1) }), g.labels[0])); });
+      done.hidden = focus === null;
+      if (focus !== null) done.textContent = 'J’ai validé le groupe ' + (focus + 1) + ' dans le jeu';
+    };
+    done.addEventListener('click', () => { if (focus === null) return; found.push(focus); S.cx.found = found.slice(); focus = null; save(); paint(); });
+    paint();
     out.append(el('h3', { text: 'Où cliquer dans le jeu' }),
-      el('p', { class: 'muted small', text: 'Les cases sont dans l’ordre où tu as donné les noms. Touche un groupe pour ne voir que ses quatre cases.' }), pickers, grid);
+      el('p', { class: 'muted small', text: 'Les cases sont dans l’ordre où tu as donné les noms. Touche un groupe pour ne voir que ses quatre cases. Quand tu l’as validé dans le jeu, dis le à l’aide : la grille se resserre comme dans le jeu.' }),
+      pickers, done, board);
     out.append(el('h3', { text: sols.length === 1 ? 'Les quatre groupes' : 'Solution la plus probable' }), draw(sols[0]));
     if (sols.length > 1) {
       out.append(el('h3', { text: 'Autres découpages possibles' }));
