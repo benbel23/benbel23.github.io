@@ -427,6 +427,18 @@ footer { margin-top: 22px; color: var(--soft); font-size: .8rem; max-width: 80ch
     // Le jeu affiche les Pokémon Bébé (Neo, HeartGold SoulSilver) comme « De base »
     { const bb = D.stages.indexOf('Bébé'), base = D.stages.indexOf('De base');
       if (bb >= 0 && base >= 0) D.cards.forEach(c => { if (c[5] === bb) c[5] = base; }); }
+    // Les Galeries (de Dresseurs, Galaroise) font partie de leur extension dans le jeu,
+    // et les V, VMAX et VSTAR des Galeries de Dresseurs y sont des « Ultra Rare Galerie »
+    { const byId = new Map(D.sets.map((x, i) => [x[0], i]));
+      const vRar = ['Rare Holo V', 'Rare Holo VMAX', 'Rare Holo VSTAR'].map(r => D.rarities.indexOf(r));
+      let urg = D.rarities.indexOf('Ultra Rare Galerie');
+      if (urg < 0) { D.rarities.push('Ultra Rare Galerie'); urg = D.rarities.length - 1; }
+      D.cards.forEach(c => {
+        const id = D.sets[c[1]][0], m = /^(.*?)(tg|gg)$/.exec(id);
+        if (!m || !byId.has(m[1])) return;
+        if (m[2] === 'tg' && vRar.includes(c[7])) c[7] = urg;
+        c[1] = byId.get(m[1]);
+      }); }
     D.nameIndex = new Map();
     D.normNames = D.species.map((s, i) => { const k = L.norm(s[0]); D.nameIndex.set(k, i + 1); return k; });
     D.setByIdx = D.sets;
