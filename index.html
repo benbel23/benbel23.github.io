@@ -128,6 +128,17 @@ textarea:focus { outline: none; border-color: var(--accent); }
 .group-names { margin: 0; }
 .groups.small .group { padding: 8px 12px; font-size: .9rem; }
 .groups.small { margin-bottom: 12px; opacity: .85; }
+.cx-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; max-width: 560px; margin-top: 10px; }
+.cx-cell { position: relative; min-height: 64px; display: flex; align-items: flex-end; padding: 22px 10px 10px; border-radius: 12px; background: var(--c); color: #fff; font-weight: 700; font-size: .95rem; line-height: 1.15; overflow-wrap: anywhere; transition: opacity .15s; }
+.cx-cell.dim { opacity: .18; }
+.cx-n { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: rgba(0, 0, 0, .28); color: #fff; font-size: .78rem; font-weight: 800; flex: none; }
+.cx-cell .cx-n { position: absolute; top: 6px; left: 8px; }
+.cx-pick { display: flex; flex-wrap: wrap; gap: 8px; max-width: 760px; }
+.cx-pick button { font: inherit; font-size: .9rem; font-weight: 700; display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 6px 14px 6px 8px; border-radius: 999px; border: 2px solid var(--c); background: transparent; color: var(--ink); cursor: pointer; }
+.cx-pick button[aria-pressed="true"] { background: var(--c); color: #fff; }
+.cx-pick button[aria-pressed="true"] .cx-n { background: rgba(0, 0, 0, .28); }
+.cx-pick .cx-n { background: var(--c); }
+@media (max-width: 480px) { .cx-cell { min-height: 56px; font-size: .8rem; padding: 20px 6px 8px; } }
 .binder { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; max-width: 560px; background: var(--plante-strong); padding: 12px; border-radius: 16px; }
 .pocket { position: relative; display: flex; flex-direction: column; gap: 2px; background: var(--sheet); border-radius: 10px; padding: 26px 10px 12px; min-height: 120px; }
 .pocket-n { position: absolute; top: 6px; left: 10px; font-weight: 800; font-stretch: 115%; color: var(--soft); font-size: .85rem; }
@@ -297,7 +308,7 @@ footer { margin-top: 22px; color: var(--soft); font-size: .8rem; max-width: 80ch
 
     <section class="panel" id="v-connexions" aria-labelledby="h-connexions" style="--accent: var(--psy-strong)" hidden>
       <h2 id="h-connexions">Connexions</h2>
-      <p class="help">Tape les seize Pokémon de la grille dans n’importe quel ordre, séparés par des espaces, des virgules ou des retours à la ligne.</p>
+      <p class="help">Tape les seize Pokémon de la grille ligne par ligne, de gauche à droite (ou lis une capture) : l’aide te montre alors où cliquer dans le jeu. Sépare les noms par des espaces, des virgules ou des retours à la ligne.</p>
       <div id="cx-capture" class="capture">
         <button id="cx-shot" class="btn" type="button">Lire une capture</button>
         <span class="muted small">La lecture se fait sur ton appareil. Tu peux aussi coller la capture (Ctrl + V) ou la glisser sur la page.</span>
@@ -8797,7 +8808,7 @@ return OCRAD;
 <script>// Lecture locale : Ocrad + correction par la liste des noms de Pokémon (aucun envoi réseau)
 (function (root) {
   'use strict';
-  const STOP = ['connexions', 'groupes', 'groupe', 'possibles', 'possible', 'vies', 'gagner', 'essai', 'essais', 'rangees', 'coups', 'ranger', 'meilleurs',
+  const STOP = ['melanger', 'deselectionner', 'valider', 'pieces', 'energie', 'connexions', 'groupes', 'groupe', 'possibles', 'possible', 'vies', 'gagner', 'essai', 'essais', 'rangees', 'coups', 'ranger', 'meilleurs',
     'jour', 'lignee', 'pokemon', 'classeur', 'voisins', 'voisines', 'cartes', 'carte', 'partager', 'generation', 'glisse', 'touche', 'quand', 'points',
     'communs', 'allument', 'disposition', 'chaque', 'commun', 'gagne', 'erreurs', 'retrouve', 'quatre', 'seize'];
   const CONF = ['il1|!jtf', 'o0dq', 'e&c', 'rn', 'uv', 's5', 'b6', 'g9', 'z2'];
@@ -8816,6 +8827,19 @@ return OCRAD;
     return prev[n];
   }
   const clean = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  // pixels sombres posés sur une étiquette claire : beaucoup de blanc autour, sur la ligne comme sur la colonne
+  function labelMask(img) {
+    const W = img.w, H = img.h, d = img.d, S = new Int32Array((W + 1) * (H + 1)), out = new Uint8Array(W * H), R = 30, V = 10;
+    for (let y = 0; y < H; y++) { let run = 0; for (let x = 0; x < W; x++) { const i = (y * W + x) * 4;
+      run += (0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]) > 225 ? 1 : 0; S[(y + 1) * (W + 1) + x + 1] = S[y * (W + 1) + x + 1] + run; } }
+    const area = (2 * R + 1) * (2 * V + 1);
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const a = Math.max(0, x - R), b = Math.min(W, x + R + 1), t = Math.max(0, y - V), u = Math.min(H, y + V + 1);
+      const n = S[u * (W + 1) + b] - S[t * (W + 1) + b] - S[u * (W + 1) + a] + S[t * (W + 1) + a];
+      out[y * W + x] = n / area > 0.45 ? 1 : 0;
+    }
+    return out;
+  }
   function prep(img, scale, mode, y0, y1) {
     const W = img.w * scale, H = (y1 - y0) * scale, out = new Uint8ClampedArray(W * H * 4), d = img.d;
     for (let y = 0; y < H; y++) {
@@ -8823,19 +8847,118 @@ return OCRAD;
       for (let x = 0; x < W; x++) {
         const i = (sy * img.w + ((x / scale) | 0)) * 4, r = d[i], g = d[i + 1], b = d[i + 2];
         const lum = 0.299 * r + 0.587 * g + 0.114 * b, sat = Math.max(r, g, b) - Math.min(r, g, b);
-        const ink = mode === 0 ? (lum > 170 && sat < 60) : (lum < 80);
+        let ink = mode === 0 ? (lum > 170 && sat < 60) : (lum < 80);
+        // mode 2 : texte sombre sur une étiquette claire (cases déjà sélectionnées dans le jeu)
+        if (mode === 2) { if (!img.lbl) img.lbl = labelMask(img); ink = lum < 130 && img.lbl[sy * img.w + ((x / scale) | 0)] === 1; }
         const o = (y * W + x) * 4; out[o] = out[o + 1] = out[o + 2] = ink ? 0 : 255; out[o + 3] = 255;
       }
     }
     return { width: W, height: H, data: out };
   }
   // names : [{id, n}] avec n = nom normalisé sans espaces ; renvoie [{id, score, order}]
+  // Lecture mot par mot : chaque nom est repéré par sa position sur l'image, pour rendre la grille dans l'ordre du jeu
+  function readNameBoxes(OCRAD, img, names, count) {
+    const W = img.w, H = img.h, d = img.d;
+    const lumAt = i => 0.299 * d[i * 4] + 0.587 * d[i * 4 + 1] + 0.114 * d[i * 4 + 2];
+    const satAt = i => Math.max(d[i * 4], d[i * 4 + 1], d[i * 4 + 2]) - Math.min(d[i * 4], d[i * 4 + 1], d[i * 4 + 2]);
+    if (!img.lbl) img.lbl = labelMask(img);
+    const inkFns = [i => lumAt(i) > 170 && satAt(i) < 60, i => lumAt(i) < 130 && img.lbl[i] === 1];
+    const found = new Map();
+    for (const inkOf of inkFns) {
+      const ink = new Uint8Array(W * H); for (let i = 0; i < W * H; i++) ink[i] = inkOf(i) ? 1 : 0;
+      // élargit chaque trait pour souder les lettres d'un même mot
+      const S = new Int32Array((W + 1) * (H + 1));
+      for (let y = 0; y < H; y++) { let run = 0; for (let x = 0; x < W; x++) { run += ink[y * W + x]; S[(y + 1) * (W + 1) + x + 1] = S[y * (W + 1) + x + 1] + run; } }
+      const R = 5, V = 1, dil = new Uint8Array(W * H);
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+        const a = Math.max(0, x - R), b = Math.min(W, x + R + 1), t = Math.max(0, y - V), u = Math.min(H, y + V + 1);
+        dil[y * W + x] = S[u * (W + 1) + b] - S[t * (W + 1) + b] - S[u * (W + 1) + a] + S[t * (W + 1) + a] > 0 ? 1 : 0;
+      }
+      const lab = new Int32Array(W * H), boxes = []; let n = 0;
+      for (let p0 = 0; p0 < W * H; p0++) {
+        if (!dil[p0] || lab[p0]) continue;
+        n++; let x0 = W, x1 = 0, y0 = H, y1 = 0; const st = [p0]; lab[p0] = n;
+        while (st.length) { const p = st.pop(), x = p % W, y = (p / W) | 0;
+          if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+          for (const q of [x > 0 ? p - 1 : -1, x < W - 1 ? p + 1 : -1, y > 0 ? p - W : -1, y < H - 1 ? p + W : -1]) if (q >= 0 && dil[q] && !lab[q]) { lab[q] = n; st.push(q); } }
+        const bw = x1 - x0 + 1, bh = y1 - y0 + 1;
+        if (bh >= 8 && bh <= 40 && bw >= 24 && bw <= 420 && bw > bh * 1.6) boxes.push({ x0, y0, bw, bh });
+      }
+      for (const bx of boxes.slice(0, 400)) {
+        const sc = Math.min(6, Math.max(2, 44 / bx.bh)), pad = 3;
+        const sx0 = Math.max(0, bx.x0 - pad), sy0 = Math.max(0, bx.y0 - pad), sw = Math.min(W - sx0, bx.bw + 2 * pad), shh = Math.min(H - sy0, bx.bh + 2 * pad);
+        const CW = Math.round(sw * sc) + 16, CH = Math.round(shh * sc) + 16, out = new Uint8ClampedArray(CW * CH * 4).fill(255);
+        for (let y = 0; y < CH - 16; y++) for (let x = 0; x < CW - 16; x++) {
+          const src = (sy0 + Math.min(shh - 1, (y / sc) | 0)) * W + sx0 + Math.min(sw - 1, (x / sc) | 0);
+          if (ink[src]) { const o = ((y + 8) * CW + x + 8) * 4; out[o] = out[o + 1] = out[o + 2] = 0; }
+        }
+        const text = OCRAD({ width: CW, height: CH, data: out });
+        const toks = clean(text).split(/[^a-z0-9&]+/).filter(t => t.length >= 1);
+        // une boîte = un mot : on compare aussi tout le texte de la boîte, recollé
+        const cands = [toks.join('')];
+        for (let i = 0; i < toks.length; i++) for (let w = 1; w <= 2 && i + w <= toks.length; w++) cands.push(toks.slice(i, i + w).join(''));
+        for (const tok of cands) {
+          if (tok.length < 4 || STOP.some(s => Math.abs(s.length - tok.length) <= 1 && dist(tok, s) <= 1.4)) continue;
+          let best = null, bd = 99;
+          for (const nm of names) { if (Math.abs(nm.n.length - tok.length) > 2) continue; const dd = dist(tok, nm.n); if (dd < bd) { bd = dd; best = nm; } }
+          if (!best || best.n.length < 4) continue;
+          const score = bd / Math.max(tok.length, best.n.length);
+          if (score > 0.45) continue;
+          if (!bx.hit || score < bx.hit.score) bx.hit = { id: best.id, score, x: bx.x0 + bx.bw / 2, y: bx.y0 + bx.bh / 2 };
+        }
+        // une boîte ne donne qu'un nom : sa meilleure lecture
+        if (bx.hit) { const prev = found.get(bx.hit.id); if (!prev || bx.hit.score < prev.score) found.set(bx.hit.id, bx.hit); }
+      }
+    }
+    return [...found.values()].sort((a, b) => a.score - b.score);
+  }
+  // range les noms lus dans une grille per × per à partir de leurs positions ; null si la grille n'est pas nette
+  function fitGrid(hits, per) {
+    const sure = hits.filter(t => t.score <= 0.3);
+    const centers = vals => { const v = vals.slice().sort((a, b) => a - b), g = [];
+      for (const x of v) { if (g.length && x - g[g.length - 1][g[g.length - 1].length - 1] < 30) g[g.length - 1].push(x); else g.push([x]); }
+      return g.filter(c => c.length >= 2).map(c => c[c.length >> 1]); };
+    const xs = centers(sure.map(t => t.x)), ys = centers(sure.map(t => t.y));
+    if (xs.length !== per || ys.length !== per) return null;
+    const cg = (xs[per - 1] - xs[0]) / (per - 1), rg = (ys[per - 1] - ys[0]) / (per - 1), slots = new Array(per * per).fill(null);
+    for (const t of hits) {
+      let c = 0, r = 0; xs.forEach((x, k) => { if (Math.abs(x - t.x) < Math.abs(xs[c] - t.x)) c = k; }); ys.forEach((y, k) => { if (Math.abs(y - t.y) < Math.abs(ys[r] - t.y)) r = k; });
+      if (Math.abs(xs[c] - t.x) > cg * 0.35 || Math.abs(ys[r] - t.y) > rg * 0.35) continue;
+      const i = r * per + c; if (!slots[i] || t.score < slots[i].score) slots[i] = t;
+    }
+    // un même nom ne peut pas occuper deux cases
+    const seen = new Map(); slots.forEach((s, i) => { if (!s) return; const j = seen.get(s.id); if (j === undefined) seen.set(s.id, i); else if (s.score < slots[j].score) { slots[j] = null; seen.set(s.id, i); } else slots[i] = null; });
+    return { slots, xs, ys, cg, rg };
+  }
+  // lit une case précise en ne comparant qu'aux noms qui restent
+  function readSlot(OCRAD, img, cx, cy, w, left) {
+    const W = img.w, H = img.h, d = img.d;
+    if (!img.lbl) img.lbl = labelMask(img);
+    const lum = i => 0.299 * d[i * 4] + 0.587 * d[i * 4 + 1] + 0.114 * d[i * 4 + 2], sat = i => Math.max(d[i * 4], d[i * 4 + 1], d[i * 4 + 2]) - Math.min(d[i * 4], d[i * 4 + 1], d[i * 4 + 2]);
+    const inks = [i => lum(i) > 170 && sat(i) < 60, i => lum(i) < 130 && img.lbl[i] === 1, i => lum(i) > 150 && sat(i) < 80];
+    const x0 = Math.max(0, Math.round(cx - w / 2)), x1 = Math.min(W, Math.round(cx + w / 2)), y0 = Math.max(0, Math.round(cy - 16)), y1 = Math.min(H, Math.round(cy + 16));
+    const res = [];
+    for (const inkOf of inks) for (const sc of [3, 4]) {
+      const CW = (x1 - x0) * sc + 16, CH = (y1 - y0) * sc + 16, out = new Uint8ClampedArray(CW * CH * 4).fill(255);
+      for (let y = 0; y < CH - 16; y++) for (let x = 0; x < CW - 16; x++) if (inkOf((y0 + ((y / sc) | 0)) * W + x0 + ((x / sc) | 0))) { const o = ((y + 8) * CW + x + 8) * 4; out[o] = out[o + 1] = out[o + 2] = 0; }
+      const tok = clean(OCRAD({ width: CW, height: CH, data: out })).replace(/[^a-z0-9&]+/g, '');
+      if (tok.length < 2) continue;
+      for (const nm of left) { let best = dist(tok, nm.n) / Math.max(tok.length, nm.n.length);
+        for (let s = 0; s + nm.n.length <= tok.length; s++) best = Math.min(best, dist(tok.slice(s, s + nm.n.length), nm.n) / nm.n.length + 0.05);
+        res.push({ id: nm.id, score: best }); }
+    }
+    return res;
+  }
   function readNames(OCRAD, img, names, count) {
+    const per = Math.round(Math.sqrt(count)), grid = per * per === count ? fitGrid(readNameBoxes(OCRAD, img, names, count), per) : null;
+    if (grid && grid.slots.every(Boolean)) return grid.slots;
     const scale = img.w < 1000 ? 3 : (img.w < 2200 ? 2 : 1);
     const band = Math.max(60, Math.floor(2600000 / (img.w * scale * scale)));
     const found = new Map(); let order = 0;
-    const eat = text => {
-      for (const line of text.split('\n')) {
+    const eat = (text, y0, y1) => {
+      const lines = text.split('\n');
+      for (let li = 0; li < lines.length; li++) {
+        const line = lines[li], ly = y0 + (li + 0.5) / lines.length * (y1 - y0);
         const toks = clean(line).split(/[^a-z0-9&]+/).filter(t => t.length >= 2);
         for (let i = 0; i < toks.length; i++) {
           if (i && dist(toks[i - 1], 'lignee') <= 2.2) continue;
@@ -8848,22 +8971,45 @@ return OCRAD;
             const score = bd / Math.max(tok.length, best.n.length);
             if (score > 0.3) continue;
             const prev = found.get(best.id);
-            if (!prev || score < prev.score) found.set(best.id, { id: best.id, score, order: prev ? prev.order : order++ });
+            if (!prev || score < prev.score) found.set(best.id, { id: best.id, score, order: prev ? prev.order : order++, y: prev ? prev.y : ly, x: prev ? prev.x : i / Math.max(1, toks.length) });
           }
         }
       }
     };
-    for (const mode of [0, 1]) {
+    for (const mode of [0, 1, 2]) {
       for (let y0 = 0; y0 < img.h; y0 += band - 40) {
         const y1 = Math.min(img.h, y0 + band);
-        eat(OCRAD(prep(img, scale, mode, y0, y1)));
+        eat(OCRAD(prep(img, scale, mode, y0, y1)), y0, y1);
         if (y1 >= img.h) break;
       }
       if ([...found.values()].filter(f => f.score <= 0.2).length >= count) break;
     }
-    return [...found.values()].sort((a, b) => a.score - b.score).slice(0, count).sort((a, b) => a.order - b.order);
+    // ordre de lecture de la grille : par rangées (de haut en bas), puis de gauche à droite
+    const keep = [...found.values()].sort((a, b) => a.score - b.score).slice(0, count).sort((a, b) => a.y - b.y || a.order - b.order);
+    // cases vides de la grille : on les relit une par une, parmi les noms trouvés autrement
+    if (grid && keep.length === count) {
+      const slots = grid.slots.slice(), have = new Set(slots.filter(Boolean).map(s => s.id));
+      const left = keep.filter(k => !have.has(k.id)).map(k => names.find(n => n.id === k.id)).filter(Boolean);
+      const empty = slots.map((s, i) => (s ? -1 : i)).filter(i => i >= 0);
+      if (left.length === empty.length) {
+        const pairs = [];
+        for (const i of empty) for (const r of readSlot(OCRAD, img, grid.xs[i % per], grid.ys[(i / per) | 0], grid.cg * 0.95, left)) pairs.push({ i, id: r.id, score: r.score });
+        pairs.sort((a, b) => a.score - b.score);
+        const used = new Set();
+        for (const pr of pairs) if (!slots[pr.i] && !used.has(pr.id) && pr.score <= 0.6) { slots[pr.i] = { id: pr.id, score: pr.score }; used.add(pr.id); }
+        const still = slots.map((s, i) => (s ? -1 : i)).filter(i => i >= 0), rest = left.filter(n => !used.has(n.id));
+        if (still.length === 1 && rest.length === 1) slots[still[0]] = { id: rest[0].id, score: 0.5 };
+        if (slots.every(Boolean)) return slots;
+      }
+    }
+    // grille presque complète : on garde les places, les cases non lues restent vides (« ? » à remplacer)
+    if (grid) { const filled = grid.slots.filter(Boolean).length; if (filled >= count - 3 && filled >= keep.length) return grid.slots; }
+    const out = [];
+    if (per * per !== count || keep.length !== count) return keep.sort((a, b) => a.order - b.order);
+    for (let r = 0; r < per; r++) out.push(...keep.slice(r * per, r * per + per).sort((a, b) => a.x - b.x || a.order - b.order));
+    return out;
   }
-  root.LocalOcr = { readNames };
+  root.LocalOcr = { readNames, readNameBoxes };
   if (typeof module !== 'undefined') module.exports = root.LocalOcr;
 })(typeof window !== 'undefined' ? window : globalThis);
 
@@ -9450,6 +9596,21 @@ return OCRAD;
       return el('div', { class: 'group', style: '--c: var(--' + GROUP_COLORS[k] + ')' },
         el('p', { class: 'group-label', text: g.labels.join(', ou ') }), el('p', { class: 'group-names', text: names.join(', ') }));
     }));
+    // la grille du jeu, dans l'ordre des noms (de gauche à droite, ligne par ligne) : chaque case prend la couleur de son groupe
+    const groupOf = i => sols[0].findIndex(g => g.mask & (1 << i));
+    let focus = null;
+    const grid = el('div', { class: 'cx-grid', role: 'list', 'aria-label': 'La grille du jeu, colorée par groupe' });
+    const cells = ids.map((id, i) => { const k = groupOf(i);
+      return el('div', { class: 'cx-cell', role: 'listitem', style: '--c: var(--' + GROUP_COLORS[k] + ')', 'data-k': k },
+        el('span', { class: 'cx-n', text: String(k + 1) }), el('span', { text: H.spName(id) })); });
+    grid.append(...cells);
+    const pickers = el('div', { class: 'cx-pick' }, sols[0].map((g, k) => el('button', { type: 'button', style: '--c: var(--' + GROUP_COLORS[k] + ')', 'aria-pressed': 'false',
+      onclick: e => { focus = focus === k ? null : k;
+        pickers.querySelectorAll('button').forEach((b, j) => b.setAttribute('aria-pressed', String(j === focus)));
+        cells.forEach(c => c.classList.toggle('dim', focus !== null && +c.dataset.k !== focus)); } },
+      el('span', { class: 'cx-n', text: String(k + 1) }), g.labels[0])));
+    out.append(el('h3', { text: 'Où cliquer dans le jeu' }),
+      el('p', { class: 'muted small', text: 'Les cases sont dans l’ordre où tu as donné les noms. Touche un groupe pour ne voir que ses quatre cases.' }), pickers, grid);
     out.append(el('h3', { text: sols.length === 1 ? 'Les quatre groupes' : 'Solution la plus probable' }), draw(sols[0]));
     if (sols.length > 1) {
       out.append(el('h3', { text: 'Autres découpages possibles' }));
@@ -9584,12 +9745,12 @@ return OCRAD;
         if (fixed.length) notes += ' Lecture corrigée grâce à la règle du jeu pour ' + fixed.map(i => H.spName(ids[i])).join(', ') + '.';
         if (doubt.length) notes += ' À vérifier : ' + doubt.join(', ') + '. Une capture plus grande (page agrandie avec Ctrl +) se lit mieux.';
       } else {
-        names = window.LocalOcr.readNames(ocrEngine, img, namesTable, cfg.count).map(r => H.spName(r.id));
+        names = window.LocalOcr.readNames(ocrEngine, img, namesTable, cfg.count).map(r => (r ? H.spName(r.id) : '?'));
       }
       const n = names.length ? fillNames(key, names) : 0;
       const what = key === 'cl' ? ['carte trouvée', 'cartes trouvées', 'Les 9 cartes ont été lues sur ton appareil.'] : ['nom trouvé', 'noms trouvés', 'Les 16 noms ont été lus sur ton appareil.'];
       if (n >= cfg.count) setStatus(key, what[2] + notes, false);
-      else setStatus(key, plural(n, what[0], what[1]) + ' sur ' + cfg.count + ' : complète la liste' + (sampleFn ? ', ou demande à Claude de lire la capture.' : '.'), true);
+      else setStatus(key, plural(n, what[0], what[1]) + ' sur ' + cfg.count + (names.includes('?') ? ' : remplace chaque « ? » par le nom de la case, à sa place' : ' : complète la liste') + (sampleFn ? ', ou demande à Claude de lire la capture.' : '.'), true);
     } catch (e) {
       setStatus(key, 'Cette capture n’a pas pu être lue' + (sampleFn ? ' : demande à Claude de la lire, ou tape les noms.' : ' : tape les noms à la main.'), true);
     } finally { btn.disabled = false; }
