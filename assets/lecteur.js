@@ -25,6 +25,144 @@
     return { w, h, d: e };
   }
 
+  // ---------- Connexions : quatre colonnes de cartes, le nom en bas de chacune, et un bandeau de couleur par groupe déjà trouvé ----------
+  const lumiere = (im, x, y) => { const i = (y * im.w + x) * 4; return .299 * im.d[i] + .587 * im.d[i + 1] + .114 * im.d[i + 2]; };
+  function moitie(im) {
+    const w = im.w >> 1, h = im.h >> 1, d = new Uint8ClampedArray(w * h * 4);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = (y * 2 * im.w + x * 2) * 4, b = i + im.w * 4, o = (y * w + x) * 4; for (let c = 0; c < 3; c++) d[o + c] = (im.d[i + c] + im.d[i + 4 + c] + im.d[b + c] + im.d[b + 4 + c]) >> 2; d[o + 3] = 255; }
+    return { w, h, d };
+  }
+  // Agrandit une zone en douceur, la met en noir sur blanc, puis la fait lire
+  function lireZone(im, x0, y0, x1, y1, ech, seuil, sombre) {
+    const w = x1 - x0, h = y1 - y0, M = 12, W = Math.round(w * ech) + 2 * M, HH = Math.round(h * ech) + 2 * M, out = new Uint8ClampedArray(W * HH * 4).fill(255), L = new Float32Array(w * h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) L[y * w + x] = lumiere(im, x0 + x, y0 + y);
+    for (let Y = 0; Y < HH - 2 * M; Y++) for (let X = 0; X < W - 2 * M; X++) {
+      const fx = Math.min(w - 1.001, Math.max(0, (X + .5) / ech - .5)), fy = Math.min(h - 1.001, Math.max(0, (Y + .5) / ech - .5)), p = (fy | 0) * w + (fx | 0), ax = fx - (fx | 0), ay = fy - (fy | 0);
+      const v = (L[p] * (1 - ax) + L[p + 1] * ax) * (1 - ay) + (L[p + w] * (1 - ax) + L[p + w + 1] * ax) * ay;
+      if (sombre ? v < seuil : v > seuil) { const o = ((Y + M) * W + X + M) * 4; out[o] = out[o + 1] = out[o + 2] = 0; }
+    }
+    return ocrad()({ width: W, height: HH, data: out });
+  }
+  const proches = (t, mini, tiret) => {   // les noms de Pokémon les plus proches d'un texte lu (« Porygon-Z » et « Porygon2 » ne diffèrent que par le tiret)
+    const l = []; for (const m of noms) { if (Math.abs(m.n.length - t.length) > 3) continue; const q = root.LocalOcr.dist(t, m.n) / Math.max(t.length, m.n.length) + (tiret === false && m.tiret ? .06 : 0); if (q <= mini) l.push({ id: m.id, q, l: m.n.length }); }
+    return l.sort((a, b) => a.q - b.q).slice(0, 4);
+  };
+  const admis = c => c.q <= (c.l < 4 ? .12 : c.l === 4 ? .22 : .36);
+  function lireCase(im, cx, cy, pas) {
+    const bilan = new Map(), dx = .435 * pas; let lu = false;
+    for (const dy of [.078 * pas, .1 * pas]) {
+      const x0 = Math.max(0, Math.round(cx - dx)), x1 = Math.min(im.w, Math.round(cx + dx)), y0 = Math.max(0, Math.round(cy - dy)), y1 = Math.min(im.h, Math.round(cy + dy)); if (x1 - x0 < 12 || y1 - y0 < 6) return [];
+      const v = []; for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x += 2) v.push(lumiere(im, x, y)); v.sort((a, b) => a - b);
+      const fond = v[v.length >> 1], sombre = fond > 140, encre = sombre ? v[Math.floor(v.length * .03)] : v[Math.floor(v.length * .97)]; if (Math.abs(encre - fond) < 45) continue;
+      for (const e of [588, 735, 441]) for (const k of [.58, .45, .72]) {
+        const brut = root.LocalOcr.clean(lireZone(im, x0, y0, x1, y1, Math.min(7, Math.max(.5, e / pas)), fond + (encre - fond) * k, sombre)), t = brut.replace(/[^a-z0-9&]+/g, ''); if (t.length < 2) continue; lu = true;
+        proches(t, .45, /[a-z][-_~][a-z]/.test(brut)).forEach((c, r) => { const b = bilan.get(c.id) || { id: c.id, q: 9, l: c.l, voix: 0 }; b.q = Math.min(b.q, c.q); if (!r) b.voix++; bilan.set(c.id, b); });
+        const net = [...bilan.values()].find(b => b.q <= .06 && b.voix > 1); if (net) return [net].concat([...bilan.values()].filter(b => b !== net).sort((a, b) => a.q - b.q));
+      }
+      if ([...bilan.values()].some(b => b.q <= .2 && admis(b))) break;
+    }
+    return lu ? [...bilan.values()].sort((a, b) => a.q - b.q || b.voix - a.voix) : [];
+  }
+  // Les colonnes puis les rangées, d'après la place des premiers noms repérés
+  function reperer(trouves, im, bande) {
+    const tol = Math.min(45, Math.max(24, im.w / 40)), grouper = vals => { const g = []; vals.slice().sort((a, b) => a - b).forEach(v => { const d = g[g.length - 1]; if (d && v - d[d.length - 1] < tol) d.push(v); else g.push([v]); }); return g.map(l => l[l.length >> 1]); };
+    const cx = grouper(trouves.map(t => t.x)); let mieux = null;
+    if (bande) {   // un bandeau a la largeur exacte de la grille : les colonnes s'en déduisent
+      const pas = (bande.x1 - bande.x0) / 3.92, o = bande.x0 + pas * .46;
+      mieux = { o, pas, sur: trouves.filter(t => { const c = Math.round((t.x - o) / pas); return t.y > bande.y1 && c >= 0 && c <= 3 && Math.abs(t.x - o - c * pas) < pas * .1; }) }; cx.length = 0;
+    }
+    for (let i = 0; i < cx.length; i++) for (let j = i + 1; j < cx.length; j++) for (let k = 1; k <= 3; k++) {
+      const pas = (cx[j] - cx[i]) / k; if (pas < 60) break;
+      for (let d = 0; d + k <= 3; d++) {
+        const o = cx[i] - d * pas; if (o < pas * .3 || o + 3 * pas > im.w - pas * .3) continue;
+        const sur = trouves.filter(t => { const c = Math.round((t.x - o) / pas); return c >= 0 && c <= 3 && Math.abs(t.x - o - c * pas) < pas * .1; }), cols = new Set(sur.map(t => Math.round((t.x - o) / pas))).size;
+        const note = sur.length + cols * 2; if (cols >= 3 && (!mieux || note > mieux.note)) mieux = { note, o, pas, sur };
+      }
+    }
+    if (!mieux) return null;
+    const cy = grouper(mieux.sur.map(t => t.y)), compte = y => mieux.sur.filter(t => Math.abs(t.y - y) < mieux.pas * .1).length; let rang = null;
+    for (let i = 0; i < cy.length; i++) for (let j = i + 1; j < cy.length; j++) for (let k = 1; k <= 3; k++) {
+      const pas = (cy[j] - cy[i]) / k; if (pas < mieux.pas * .3 || pas > mieux.pas * 1.6) continue;
+      for (let d = 0; d + k <= 3; d++) {
+        const ys = [0, 1, 2, 3].map(r => cy[i] + (r - d) * pas), n = ys.map(compte); while (n.length && !n[n.length - 1]) { n.pop(); ys.pop(); } while (n.length && !n[0]) { n.shift(); ys.shift(); }
+        const note = n.reduce((a, b) => a + b, 0) - .5 * n.filter(x => !x).length; if (ys.length > 1 && (!rang || note > rang.note)) rang = { note, ys, pas };
+      }
+    }
+    if (!rang) { const y = cy.slice().sort((a, b) => compte(b) - compte(a))[0]; if (!cy.length || compte(y) < 3) return null; rang = { ys: [y], pas: mieux.pas * .814 }; }
+    return { xs: [0, 1, 2, 3].map(c => mieux.o + c * mieux.pas), pas: mieux.pas, ys: rang.ys, haut: rang.pas };
+  }
+  // Un bandeau : une bande unie, claire et colorée, large comme la grille. Dedans : le titre, puis les quatre noms.
+  function chercherBandes(im) {
+    const px = (x, y) => { const i = (y * im.w + x) * 4; return [im.d[i], im.d[i + 1], im.d[i + 2]]; }, pareil = (a, b, t) => Math.abs(a[0] - b[0]) < t && Math.abs(a[1] - b[1]) < t && Math.abs(a[2] - b[2]) < t;
+    const mini = Math.max(150, im.w * .3), bandes = [], vive = a => Math.max(...a) - Math.min(...a) > 45 && .299 * a[0] + .587 * a[1] + .114 * a[2] > 85;
+    for (let y = 0; y < im.h; y++) {
+      const c = bandes[bandes.length - 1]; if (c && y < c.y1) continue;
+      let x = 0, long = null;
+      while (x < im.w - mini) { const a = px(x, y); let e = x + 1; while (e < im.w && pareil(px(e, y), a, 14)) e++; if (e - x >= mini && vive(a) && (!long || e - x > long.x1 - long.x0)) long = { x0: x, x1: e - 1, teinte: a }; x = e; }
+      if (!long) continue;
+      // la toute première ligne est souvent floue : on prend la couleur un peu plus bas, là où les coins arrondis sont déjà passés
+      let x0 = Math.round((long.x0 + long.x1) / 2), x1 = x0; const H = (long.x1 - long.x0) * .2, y2 = Math.min(im.h - 1, y + Math.round(H * .05)); long.teinte = px(Math.round(long.x0 + (long.x1 - long.x0) * .2), y2); if (!vive(long.teinte)) continue;
+      for (let k = Math.round(H * .05); k < H * .16 && y + k < im.h; k++) { while (x0 > 0 && pareil(px(x0 - 1, y + k), long.teinte, 24)) x0--; while (x1 < im.w - 1 && pareil(px(x1 + 1, y + k), long.teinte, 24)) x1++; }
+      if (x1 - x0 < mini) continue;
+      const m = Math.round((x1 - x0) * .025); let y1 = y; while (y1 < im.h && (pareil(px(x0 + m, y1), long.teinte, 20) || pareil(px(x1 - m, y1), long.teinte, 20))) y1++;
+      const h = y1 - y; if (h > (x1 - x0) * .05 && h < (x1 - x0) * .4) bandes.push({ x0, x1, y0: y, y1, teinte: long.teinte });
+    }
+    const large = bandes.length && bandes.length < 5 ? (bandes[0].x1 - bandes[0].x0) * .03 : 0; return bandes.filter(b => Math.abs(b.x0 - bandes[0].x0) < large && Math.abs(b.x1 - bandes[0].x1) < large);
+  }
+  function lireBandeaux(im, bandes) {
+    return bandes.map(b => {
+      const fond = .299 * b.teinte[0] + .587 * b.teinte[1] + .114 * b.teinte[2], pas = (b.x1 - b.x0) / 3.92, marge = Math.round(.03 * pas), x0 = Math.round(b.x0 + .09 * pas), x1 = Math.round(b.x1 - .09 * pas); let mieux = null, mots4 = false;
+      for (const e of [588, 735, 441]) { if (e !== 588 && !mots4) break; for (const k of [.5, .6, .42]) {
+        const lignes = lireZone(im, x0, b.y0 + marge, x1, Math.max(b.y0 + marge + 8, b.y1 - marge), Math.min(7, Math.max(.5, e / pas)), fond * k, true).split('\n').map(l => root.LocalOcr.clean(l).split(/[^a-z0-9&]+/).filter(Boolean)).filter(l => l.length);
+        for (const mots of lignes) { if (mots.length > 3) mots4 = true; const r = quatreNoms(mots); if (r && (!mieux || r.note < mieux.note)) mieux = Object.assign(r, { titre: lignes[0] !== mots ? lignes[0].join(' ') : '' }); }
+        if (mieux && mieux.note < .08) break;
+      } if (mieux && mieux.note < .08) break; }
+      return mieux ? { ids: mieux.ids, note: mieux.note } : { ids: null };
+    });
+  }
+  // Découpe une ligne de mots en exactement quatre noms de Pokémon (« Roue de Fer » fait trois mots)
+  function quatreNoms(mots) {
+    const n = mots.length; if (n < 4 || n > 14) return null;
+    const M = Array.from({ length: n + 1 }, () => new Array(5).fill(null)); M[0][0] = { note: 0, ids: [] };
+    for (let i = 0; i < n; i++) for (let k = 0; k < 4; k++) { if (!M[i][k]) continue; for (let w = 1; w <= 4 && i + w <= n; w++) { const c = proches(mots.slice(i, i + w).join(''), .36, w > 1)[0]; if (!c || !admis(c) || M[i][k].ids.includes(c.id)) continue; const v = { note: M[i][k].note + c.q, ids: M[i][k].ids.concat(c.id) }; if (!M[i + w][k + 1] || v.note < M[i + w][k + 1].note) M[i + w][k + 1] = v; } }
+    return M[n][4];
+  }
+  function grilleConnexions(im) {
+    const bandes = chercherBandes(im), lus = lireBandeaux(im, bandes), surs = bandes.filter((b, i) => lus[i].ids), bas = surs[surs.length - 1];
+    let g = null, reperes = [];
+    // sur un écran très fin les lettres sont trop grandes pour le repérage : on recommence sur l'image réduite de moitié
+    for (const k of im.w > 700 ? [1, 2] : [1]) {
+      const l = root.LocalOcr.readNameBoxes(ocrad(), k === 1 ? im : moitie(im), noms, 16).map(t => ({ x: t.x * k, y: t.y * k, score: t.score }));
+      g = reperer(l, im, bas) || (bas ? reperer(l, im) : null); if (l.length > reperes.length) reperes = l; if (g) break;
+    }
+    if (!g && bas) {   // il ne reste que quatre cases : on les cherche juste sous le dernier bandeau
+      const pas = (bas.x1 - bas.x0) / 3.92, xs = [0, 1, 2, 3].map(c => bas.x0 + pas * (.46 + c)), nets = e => xs.filter(x => { const c = lireCase(im, x, e, pas)[0]; return c && admis(c) && c.q <= .2; }).length;
+      const hauteurs = reperes.filter(t => t.y > bas.y1 + pas * .3 && t.y < bas.y1 + pas * 1.3 && xs.some(x => Math.abs(x - t.x) < pas * .12)).map(t => t.y); for (let e = bas.y1 + pas * .4; e < Math.min(im.h, bas.y1 + pas * 1.3); e += pas * .06) hauteurs.push(e);
+      let y = 0, plus = 1; for (const e of hauteurs) { const n = nets(e); if (n > plus) { plus = n; y = e; } if (n > 2) break; }
+      if (y) g = { xs, pas, ys: [y], haut: pas * .814 };
+    }
+    if (!g) return null;
+    const lireRang = y => g.xs.map(x => lireCase(im, x, y, g.pas)), bons = r => r.filter(c => c[0] && admis(c[0]) && c[0].q <= .25).length;
+    let rangs = g.ys.map(lireRang);
+    // la grille est peut-être décalée d'une colonne, si tout un côté avait échappé au repérage
+    for (const [vide, sens] of [[3, -1], [0, 1]]) {
+      if (bons(rangs.map(r => r[vide]))) continue;
+      const x = g.xs[3 - vide] + sens * g.pas; if (x < g.pas * .3 || x > im.w - g.pas * .3) continue;
+      const col = g.ys.map(y => lireCase(im, x, y, g.pas)); if (!bons(col)) continue;
+      g.xs = g.xs.map(v => v + sens * g.pas); rangs = rangs.map((r, i) => (sens < 0 ? [col[i]].concat(r.slice(0, 3)) : r.slice(1).concat([col[i]]))); break;
+    }
+    const bandeaux = lus.filter((x, i) => bandes[i].y1 < g.ys[0] && Math.abs(bandes[i].x0 - g.xs[0] + .46 * g.pas) < g.pas * .15);
+    // une rangée entière a pu échapper au repérage : on regarde juste au-dessus et juste en dessous
+    const place = () => rangs.length + bandeaux.length < 4;
+    if (!bandeaux.length) while (place() && g.ys[0] - g.haut > 0) { const r = lireRang(g.ys[0] - g.haut); if (bons(r) < 2) break; rangs.unshift(r); g.ys.unshift(g.ys[0] - g.haut); }
+    while (place() && g.ys[g.ys.length - 1] + g.haut < im.h) { const y = g.ys[g.ys.length - 1] + g.haut, r = lireRang(y); if (bons(r) < 2) break; rangs.push(r); g.ys.push(y); }
+    // un Pokémon n'est qu'une fois dans la grille : la lecture la plus nette le garde
+    const cases = rangs.flat().map(c => c.filter(admis)), pris = new Map(bandeaux.flatMap(b => (b.ids || []).map(id => [id, -1])));
+    cases.map((c, i) => [i, c[0] ? c[0].q : 9]).sort((a, b) => a[1] - b[1]).forEach(([i]) => { cases[i] = cases[i].filter(c => !pris.has(c.id)); if (cases[i][0]) pris.set(cases[i][0].id, i); });
+    const lues = cases.filter(c => c[0]).length; if (lues < Math.max(3, cases.length * .6)) return null;
+    return { cases: cases.map(c => (c[0] ? { id: c[0].id, q: c[0].q, doute: c[0].q > .22 || !!(c[1] && c[1].q - c[0].q < .07), autres: c.slice(1).map(x => x.id) } : null)), trouves: bandeaux.map(b => b.ids), sur: lues / cases.length };
+  }
+
   // Chaque lecteur rend { sur: 0 à 1, ... } : à quel point on reconnaît ce jeu, et ce qui a été lu
   const LECTEURS = {
     cartodle(im) {
@@ -49,12 +187,13 @@
       return { sur: res.length > 11 ? .3 : Math.min(1, res.length / 9), res };
     },
     connexions(im) {
-      if (!noms) noms = root.DATA.species.map((s, i) => ({ id: i + 1, n: net(s[0]) }));
+      if (!noms) noms = root.DATA.species.map((s, i) => ({ id: i + 1, n: net(s[0]), tiret: s[0].includes('-') }));
+      const grille = grilleConnexions(im.reduite); if (grille) return { sur: Math.max(.6, grille.sur), grille };
       const compter = l => l.filter(x => x && x.score <= .2).length;
       let lus = root.LocalOcr.readNames(ocrad(), im.reduite, noms, 16), nets = compter(lus);
       if (nets < 12) { const clair = sansFondSombre(im.reduite), l = clair && root.LocalOcr.readNames(ocrad(), clair, noms, 16); if (l && compter(l) > nets) { lus = l; nets = compter(l); } }
       // Un texte quelconque « contient » toujours quelques noms lus de travers (écart proche de 0,3) : ce sont les noms bien lus qui font reconnaître le jeu
-      return { sur: nets < 5 ? lus.filter(Boolean).length / 100 : .35 + .65 * nets / 16, noms: lus };
+      return { sur: nets < 4 ? 0 : nets < 5 ? .1 : .35 + .65 * nets / 16, noms: lus };
     }
   };
   // Du plus rapide et du plus sûr au plus lent. Au-dessus de NET, c'est ce jeu. Sur la page d'un jeu, une capture difficile est acceptée dès MINI : mieux vaut corriger que tout retaper.
@@ -80,6 +219,6 @@
     if (autre.sur > Math.max(r.sur, .45)) return autre;
     return r.sur >= MINI[depuis] ? r : { sur: 0 };
   }
-  root.Lecteur = { lire, deviner, LECTEURS };
+  root.Lecteur = { lire, deviner, LECTEURS, chercherBandes, reperer, lireCase };
   if (fil) root.onmessage = e => { const { n, im, depuis } = e.data; let r = null, erreur = null; try { r = lire(im, depuis); } catch (x) { erreur = String(x && x.message || x); } root.postMessage({ n, r, erreur }); };
 })(typeof window !== 'undefined' ? window : self);

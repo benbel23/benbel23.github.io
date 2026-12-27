@@ -270,11 +270,26 @@
       return ids.length >= 9 ? { titre: 'Les 9 cartes sont lues', texte: t } : { titre: plural(ids.length, 'carte lue', 'cartes lues') + ' sur 9', texte: 'Complète la liste à la main. ' + t, claude: true };
     },
     connexions(r) {
+      if (r.grille) return appliquerGrille(r.grille);
       const noms = r.noms.map(x => (x ? H.spName(x.id) : '?')), n = r.noms.filter(Boolean).length;
       S.cx = { text: noms.join(', ') }; change('cx'); remplirChamps('cx');
       return n >= 16 ? { titre: 'Les 16 noms sont lus', texte: '' } : { titre: plural(n, 'nom lu', 'noms lus') + ' sur 16', texte: noms.includes('?') ? 'Touche chaque case « ? » pour écrire le bon nom.' : 'Complète la liste à la main.', claude: true };
     }
   };
+  // Connexions : les cases restantes, plus les groupes déjà trouvés qui sont passés en bandeau
+  function appliquerGrille(g) {
+    const n = g.cases.length, entier = g.trouves.every(Boolean) && g.trouves.length * 4 + n === 16, seules = !entier && [4, 8, 12].includes(n) && (g.trouves.some(t => !t) || !g.trouves.length);
+    const trouves = seules ? [] : g.trouves.filter(Boolean), ids = g.cases.map(c => c && c.id);
+    // Aucun découpage ? Une lecture hésitante est peut-être fausse : on essaie les noms voisins, un par un
+    if (!ids.includes(null) && (entier || seules) && !resoudreCx(trouves.flat().concat(ids), trouves).length) {
+      const essais = g.cases.flatMap((c, i) => c.autres.map(id => ids.map((x, j) => (j === i ? id : x)))).filter(l => resoudreCx(trouves.flat().concat(l), trouves).length); if (essais.length === 1) ids.splice(0, n, ...essais[0]);
+    }
+    const flou = ids.filter((id, i) => id && g.cases[i].doute), lus = ids.filter(Boolean).length, texte = trouves.flat().concat(ids).map(id => (id ? H.spName(id) : '?')).join(', ');
+    S.cx = { text: texte, valides: trouves, doutes: flou }; if (seules) S.cx.total = n; change('cx'); remplirChamps('cx');
+    const deja = trouves.length ? plural(trouves.length, 'groupe déjà trouvé', 'groupes déjà trouvés') + ', ' : '';
+    if (lus < n) return { titre: deja + lus + ' noms lus sur ' + n, texte: 'Touche chaque case « ? » pour écrire le bon nom.', claude: true };
+    return { titre: deja ? deja + n + ' cases lues' : n === 16 ? 'Les 16 noms sont lus' : 'Les ' + n + ' cases sont lues', texte: flou.length ? 'À vérifier : ' + enumere(flou.map(H.spName)) + '.' : seules ? 'Les autres groupes sont déjà trouvés, je m’occupe du reste.' : !entier && n < 16 ? 'Il manque des cases sur l’image : complète la liste, ou colle une capture entière.' : '' };
+  }
   let lectureEnCours = null;
   async function recevoir(blob, depuis) {
     if (!blob) return;
@@ -527,14 +542,29 @@
   }
 
   let fixeCx = null;          // groupe choisi à la main
+  // Les groupes validés dans le jeu (lus dans les bandeaux) sont sûrs : on ne garde que les découpages qui les contiennent
+  const masquesCx = (ids, valides) => (valides || []).map(v => v.map(id => ids.indexOf(id))).filter(l => l.length === 4 && !l.includes(-1)).map(l => l.reduce((m, i) => m | (1 << i), 0));
+  function resoudreCx(ids, valides) {
+    const sols = H.solveConnexions(ids), masques = masquesCx(ids, valides); if (!masques.length) return sols;
+    const bons = sols.filter(s => masques.every(m => s.some(g => g.mask === m))); if (bons.length) return bons;
+    const reste = ids.map((_, i) => i).filter(i => !masques.some(m => m & (1 << i))), connus = H.connexionGroups(ids);
+    const faits = masques.map(mask => connus.find(g => g.mask === mask) || { mask, labels: ['Groupe déjà trouvé'], kind: 'normal' });
+    if (!reste.length) return [faits];
+    return H.solveConnexions(reste.map(i => ids[i])).map(s => faits.concat(s.map(g => Object.assign({}, g, { mask: reste.reduce((m, i, j) => (g.mask & (1 << j) ? m | (1 << i) : m), 0) }))));
+  }
   dessiner.cx = function () {
     ruban('cx'); dessinerDepot('connexions');
-    const noms = lireNoms('cx'), ok = etatNoms('cx', 16, noms), g = $('#cx-grille'), sortie = $('#cx-out'); g.textContent = ''; sortie.textContent = '';
+    const noms = lireNoms('cx'); if (S.cx.total && noms.length > S.cx.total) delete S.cx.total;
+    const total = S.cx.total || 16, ok = etatNoms('cx', total, noms), g = $('#cx-grille'), sortie = $('#cx-out'); g.textContent = ''; sortie.textContent = '';
     const grille = el('div', { class: 'grille g4' }); g.append(grille);
-    if (ok !== 16 || noms.length !== 16) { for (let i = 0; i < Math.max(16, Math.min(noms.length, 20)); i++) grille.append(caseNom('cx', noms, i)); manqueNoms('cx', 16, noms, sortie); return; }
-    const ids = noms.map(p => p.id), sols = H.solveConnexions(ids);
-    if (!sols.length) { for (let i = 0; i < 16; i++) grille.append(caseNom('cx', noms, i)); sortie.append(alerte('Aucun découpage trouvé', 'Un des seize noms est sans doute mal lu. Touche une case pour le corriger.')); return; }
-    if (S.cx.foundFor !== S.cx.text) { S.cx.foundFor = S.cx.text; S.cx.found = []; S.cx.sol = 0; fixeCx = null; }
+    if (ok !== total || noms.length !== total) {
+      for (let i = 0; i < Math.max(total, Math.min(noms.length, 20)); i++) grille.append(caseNom('cx', noms, i)); manqueNoms('cx', total, noms, sortie);
+      if (ok === noms.length && [4, 8, 12].includes(ok)) sortie.append(el('button', { class: 'bouton creux', type: 'button', style: 'margin-top: 16px', onclick: () => { S.cx.total = ok; change('cx'); } }, 'Il ne reste que ces ' + ok + ' cases dans le jeu'));
+      return;
+    }
+    const ids = noms.map(p => p.id), sols = resoudreCx(ids, S.cx.valides), dejaFaits = s => { const m = masquesCx(ids, S.cx.valides); return s.map((x, k) => k).filter(k => m.includes(s[k].mask)); };
+    if (!sols.length) { for (let i = 0; i < total; i++) grille.append(caseNom('cx', noms, i)); sortie.append(alerte('Aucun découpage trouvé', 'Un des noms est sans doute mal lu. Touche une case pour le corriger.')); return; }
+    if (S.cx.foundFor !== S.cx.text) { S.cx.foundFor = S.cx.text; S.cx.found = dejaFaits(sols[0]); S.cx.sol = 0; fixeCx = null; }
     const quel = Math.min(S.cx.sol || 0, sols.length - 1), sol = sols[quel], faits = (S.cx.found || []).filter(k => k < sol.length), groupeDe = i => sol.findIndex(x => x.mask & (1 << i));
     const nomsDe = k => ids.filter((_, i) => sol[k].mask & (1 << i)).map(H.spName), reste = sol.map((_, k) => k).filter(k => !faits.includes(k));
     if (fixeCx !== null && !reste.includes(fixeCx)) fixeCx = null;
@@ -544,13 +574,13 @@
     faits.forEach(k => grille.append(el('div', { class: 'bandeau', style: '--g: ' + TEINTES[k] }, el('strong', { text: sol[k].labels[0] }), el('span', { text: nomsDe(k).join(', ') }), el('button', { class: 'lien', type: 'button', onclick: () => defait(k) }, 'Annuler'))));
     ids.forEach((id, i) => { const k = groupeDe(i); if (faits.includes(k)) return; const la = k === actif;
       const c = caseNom('cx', noms, i, { style: '--gt: var(--noir); --g: ' + TEINTES[k] }, la ? eclat() : null); if (la) c.classList.add('brille'); $('.numero', c).textContent = String(k + 1); grille.append(c); });
-    if (actif === null) sortie.append(el('div', { class: 'consigne' }, el('h2', { text: 'Grille terminée' }), el('p', { class: 'doux', text: 'Les quatre groupes sont validés.' }), el('button', { class: 'bouton', type: 'button', onclick: () => recommencer('cx') }, 'Nouvelle grille')));
-    else sortie.append(el('div', { class: 'consigne' }, el('p', { class: 'doux', text: 'Groupe ' + (actif + 1) + (faits.length ? ', ' + plural(faits.length, 'déjà validé', 'déjà validés') : ' sur 4') }), el('h2', { text: sol[actif].labels.join(', ou ') }),
+    if (actif === null) sortie.append(el('div', { class: 'consigne' }, el('h2', { text: 'Grille terminée' }), el('p', { class: 'doux', text: 'Tous les groupes sont validés.' }), el('button', { class: 'bouton', type: 'button', onclick: () => recommencer('cx') }, 'Nouvelle grille')));
+    else sortie.append(el('div', { class: 'consigne' }, el('p', { class: 'doux', text: 'Groupe ' + (actif + 1) + (faits.length ? ', ' + plural(faits.length, 'déjà validé', 'déjà validés') : ' sur ' + sol.length) }), el('h2', { text: sol[actif].labels.join(', ou ') }),
       el('p', { text: 'Dans le jeu, sélectionne les quatre cases qui brillent :' }), el('ul', { class: 'quatre' }, nomsDe(actif).map(n => el('li', { text: n }))),
       el('button', { class: 'bouton', type: 'button', onclick: () => fait(actif) }, reste.length > 1 ? 'Groupe validé, au suivant' : 'Groupe validé')));
-    sortie.append(el('div', { class: 'groupes', role: 'group', 'aria-label': 'Les quatre groupes' }, sol.map((x, k) => { const f = faits.includes(k); return el('button', { class: 'groupe' + (f ? ' fait' : ''), type: 'button', 'aria-pressed': String(k === actif), style: '--gt: var(--noir); --g: ' + TEINTES[k], onclick: () => { if (f) defait(k); fixeCx = k; dessiner.cx(); } },
+    sortie.append(el('div', { class: 'groupes', role: 'group', 'aria-label': 'Les groupes' }, sol.map((x, k) => { const f = faits.includes(k); return el('button', { class: 'groupe' + (f ? ' fait' : ''), type: 'button', 'aria-pressed': String(k === actif), style: '--gt: var(--noir); --g: ' + TEINTES[k], onclick: () => { if (f) defait(k); fixeCx = k; dessiner.cx(); } },
       el('span', { class: 'numero', text: String(k + 1) }), el('strong', { text: x.labels[0] }), el('span', { text: nomsDe(k).join(', ') })); })));
-    if (sols.length > 1) sortie.append(el('div', { class: 'essais-autres' }, el('p', { class: 'doux', text: 'Plusieurs découpages collent. Tu vois le ' + (quel === 0 ? 'plus probable' : 'n° ' + (quel + 1)) + ', sur ' + Math.min(sols.length, 6) + '.' }), el('button', { class: 'lien', type: 'button', onclick: () => { S.cx.sol = (quel + 1) % Math.min(sols.length, 6); S.cx.found = []; fixeCx = null; change('cx'); } }, 'Le jeu refuse ? Voir le suivant')));
+    if (sols.length > 1) sortie.append(el('div', { class: 'essais-autres' }, el('p', { class: 'doux', text: 'Plusieurs découpages collent. Tu vois le ' + (quel === 0 ? 'plus probable' : 'n° ' + (quel + 1)) + ', sur ' + Math.min(sols.length, 6) + '.' }), el('button', { class: 'lien', type: 'button', onclick: () => { S.cx.sol = (quel + 1) % Math.min(sols.length, 6); S.cx.found = dejaFaits(sols[S.cx.sol]); fixeCx = null; change('cx'); } }, 'Le jeu refuse ? Voir le suivant')));
   };
 
   dessiner.cl = function () {

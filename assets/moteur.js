@@ -158,10 +158,11 @@
     for (const g of byMask.values()) if (g.kind !== 'alt') g.labels = g.labels.filter(l => !l.endsWith('(type du jeu vidéo)'));
     return [...byMask.values()];
   };
+  // 16 Pokémon au départ ; 12, 8 ou 4 quand des groupes ont déjà quitté la grille
   L.solveConnexions = function (ids) {
-    if (ids.length !== 16) return [];
+    const total = ids.length / 4; if (![1, 2, 3, 4].includes(total)) return [];
     const groups = L.connexionGroups(ids);
-    const FULL = 0xFFFF, sols = [];
+    const FULL = (1 << ids.length) - 1, sols = [];
     const rec = (start, used, chosen, rare, need, wildOk) => {
       if (chosen.length === need) {
         if (!wildOk && used === FULL) sols.push(chosen.slice());
@@ -176,8 +177,8 @@
         chosen.push(g); rec(k + 1, used | g.mask, chosen, rare + r, need, wildOk); chosen.pop();
       }
     };
-    rec(0, 0, [], 0, 4, false);
-    if (!sols.length) rec(0, 0, [], 0, 3, true);
+    rec(0, 0, [], 0, total, false);
+    if (!sols.length) rec(0, 0, [], 0, total - 1, true);
     const order = { normal: 0, alt: 1, rare: 2, wild: 3 };
     const cost = s => s.reduce((a, g) => a + ({ normal: 0, alt: 2, rare: 1, wild: 4 })[g.kind], 0);
     return sols.sort((a, b) => cost(a) - cost(b)).map(s => s.slice().sort((a, b) => order[a.kind] - order[b.kind]));

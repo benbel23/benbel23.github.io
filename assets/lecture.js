@@ -203,7 +203,7 @@
     for (let r = 0; r < per; r++) out.push(...keep.slice(r * per, r * per + per).sort((a, b) => a.x - b.x || a.order - b.order));
     return out;
   }
-  root.LocalOcr = { readNames, readNameBoxes };
+  root.LocalOcr = { readNames, readNameBoxes, dist, clean };
   if (typeof module !== 'undefined') module.exports = root.LocalOcr;
 })(typeof window !== 'undefined' ? window : globalThis);
 
