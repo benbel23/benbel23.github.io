@@ -143,10 +143,11 @@
     }
     return res;
   }
-  function readNames(OCRAD, img, names, count) {
+  function readNames(OCRAD, img, names, count, reglage) {
+    const fin = (reglage && reglage.fin) || Infinity;      // au-delà de cette heure, on rend ce qui est déjà lu
     const per = Math.round(Math.sqrt(count)), grid = per * per === count ? fitGrid(readNameBoxes(OCRAD, img, names, count), per) : null;
     if (grid && grid.slots.every(Boolean)) return grid.slots;
-    const scale = img.w < 1000 ? 3 : (img.w < 2200 ? 2 : 1);
+    const scale = (reglage && reglage.ech) || (img.w < 1000 ? 3 : (img.w < 2200 ? 2 : 1));
     const band = Math.max(60, Math.floor(2600000 / (img.w * scale * scale)));
     const found = new Map(); let order = 0;
     const eat = (text, y0, y1) => {
@@ -174,9 +175,9 @@
       for (let y0 = 0; y0 < img.h; y0 += band - 40) {
         const y1 = Math.min(img.h, y0 + band);
         eat(OCRAD(prep(img, scale, mode, y0, y1)), y0, y1);
-        if (y1 >= img.h) break;
+        if (y1 >= img.h || performance.now() > fin) break;
       }
-      if ([...found.values()].filter(f => f.score <= 0.2).length >= count) break;
+      if (performance.now() > fin || [...found.values()].filter(f => f.score <= 0.2).length >= count) break;
     }
     // ordre de lecture de la grille : par rangées (de haut en bas), puis de gauche à droite
     const keep = [...found.values()].sort((a, b) => a.score - b.score).slice(0, count).sort((a, b) => a.y - b.y || a.order - b.order);
@@ -282,9 +283,11 @@
     species.forEach(s => { if (!roots.has(s.root)) roots.set(s.root, { n: species[s.root - 1].n, members: [] }); roots.get(s.root).members.push(s); });
     const rootList = [...roots.values()];
     const results = [];
+    // Sur téléphone, la carte est parfois montrée en entier (plus haute que large) : les pastilles commencent alors sous l'image, et la dernière rangée descend plus bas
+    const hautes = cards.filter(c => !c.inferred).map(c => c.h / c.w).sort((a, b) => a - b), entiere = hautes[hautes.length >> 1] > 1.25 && hautes[hautes.length >> 1] < 1.5 && hautes.filter(q => Math.abs(q - hautes[hautes.length >> 1]) < 0.12).length > hautes.length * 0.7;
     for (const c of cards) {
       const w = c.w, nextY = rowsY.find(y => y > c.y0 + w * 0.5);
-      const top = c.y0 + Math.round(c.h * 0.6), bottom = Math.min(H - 1, nextY ? nextY - 3 : c.y0 + Math.round(w * 1.75));
+      const top = c.y0 + Math.round(c.h * (entiere ? 0.94 : 0.6)), bottom = Math.min(H - 1, nextY ? nextY - 3 : c.y0 + Math.round(Math.max(w * 1.75, entiere || reperes ? Math.min(c.h, w * 1.45) + w * 0.9 : 0)));
       // Bandes de texte blanc ; la dernière est « lignée X »
       const bands = []; let cur = null;
       for (let y = top; y <= bottom; y++) {
@@ -466,14 +469,16 @@
       else if (d3(r, g, b, FILL.g) <= TOL.g) mask[i] = 3;
     }
     const { out } = comps(mask, W, H, 400);
-    let cells = out.filter(c => c.h >= 28 && c.w / c.h > 0.6 && c.w / c.h < 1.8 && c.n / (c.w * c.h) > 0.55);
     // Regroupe par rangée (même hauteur et même haut)
-    cells.sort((a, b) => a.y0 - b.y0);
-    const rows = [];
-    for (const c of cells) {
-      const r = rows.find(r => Math.abs(r.y0 - c.y0) <= Math.max(4, r.h * 0.12) && Math.abs(r.h - c.h) <= Math.max(4, r.h * 0.15));
-      if (r) r.cells.push(c); else rows.push({ y0: c.y0, h: c.h, cells: [c] });
-    }
+    const enRangs = (cells) => {
+      const rows = []; cells.sort((a, b) => a.y0 - b.y0);
+      for (const c of cells) {
+        const r = rows.find(r => Math.abs(r.y0 - c.y0) <= Math.max(4, r.h * 0.12) && Math.abs(r.h - c.h) <= Math.max(4, r.h * 0.15));
+        if (r) r.cells.push(c); else rows.push({ y0: c.y0, h: c.h, cells: [c] });
+      }
+      return rows;
+    };
+    const rows = enRangs(out.filter(c => c.h >= 28 && c.w / c.h > 0.6 && c.w / c.h < 1.8 && c.n / (c.w * c.h) > 0.55));
     const res = [];
     for (const r of rows) {
       let cs = r.cells.sort((a, b) => a.x0 - b.x0);
@@ -484,11 +489,44 @@
       if (cs.length !== 7) continue;
       const pitch = med(cs.slice(1).map((c, k) => c.x0 - cs[k].x0));
       if (cs.slice(1).some((c, k) => Math.abs(c.x0 - cs[k].x0 - pitch) > pitch * 0.2)) continue;
-      res.push({ cells: cs.map(c => ({ x0: c.x0, y0: c.y0, w: c.w, h: c.h, c: c.v === 2 ? 'y' : c.v === 3 ? 'g' : 'x' })) });
+      res.push({ cells: cs.map(propre) });
     }
-    return res;
+    return res.length ? res : surPlusieursLignes(enRangs(out.filter(c => c.h >= 28 && c.w / c.h > 0.6 && c.w / c.h < 9 && c.n / (c.w * c.h) > 0.55)), W);
+  }
+  const propre = c => ({ x0: c.x0, y0: c.y0, w: c.w, h: c.h, c: c.v === 2 ? 'y' : c.v === 3 ? 'g' : 'x' });
+  // Écran étroit : les sept cases d'un essai passent à la ligne (4 + 3, 3 + 3 + 1…), parfois avec le Pokémon seul au-dessus
+  const COUPES = [[4, 3], [3, 3, 1], [2, 2, 2, 1], [5, 2], [6, 1], [1, 3, 3], [1, 2, 2, 2], [1, 6]];
+  function surPlusieursLignes(rows, W) {
+    const rangs = rows.map(r => {
+      // dans une rangée, les cases ont la même largeur et le même écart ; un objet isolé de la même couleur n'en fait pas partie
+      const cs = r.cells.sort((a, b) => a.x0 - b.x0), mw = med(cs.map(c => c.w)), l = cs.filter(c => Math.abs(c.w - mw) <= mw * 0.08), e = l.slice(1).map((c, k) => c.x0 - l[k].x0 - l[k].w);
+      return { y0: r.y0, h: r.h, cells: l, net: l.length < 7 && e.every(x => x >= 0 && x < r.h * 0.5 && Math.abs(x - e[0]) <= Math.max(4, r.h * 0.06)) };
+    }).filter(r => r.net).sort((a, b) => a.y0 - b.y0);
+    let mieux = [];
+    for (const coupe of COUPES) {
+      const res = [];
+      for (let i = 0; i + coupe.length <= rangs.length; i++) {
+        const l = rangs.slice(i, i + coupe.length), p = l[0], g = l[0].cells[0].x0;
+        if (!l.every((r, k) => r.cells.length === coupe[k] && Math.abs(r.h - p.h) <= Math.max(6, p.h * 0.35) && Math.abs(r.cells[0].x0 - g) < W * 0.35 && (!k || (r.y0 - l[k - 1].y0 - l[k - 1].h >= 0 && r.y0 - l[k - 1].y0 - l[k - 1].h < Math.min(p.h, r.h) * 0.5)))) continue;
+        res.push({ cells: l.flatMap(r => r.cells.map(propre)) }); i += coupe.length - 1;
+      }
+      if (res.length > mieux.length) mieux = res;
+    }
+    mieux.plusieurs = true; return mieux;
   }
 
+  // Le profil d'une flèche : une pointe qui s'élargit régulièrement, puis une tige étroite. On compare les largeurs lues aux deux sens possibles.
+  // Le texte écrit par-dessus ne peut que cacher des points : une ligne trop étroite compte donc peu, une ligne trop large compte beaucoup.
+  function sensFleche(l) {
+    const n = l.length, W = Math.max(...l); if (n < 6 || W < 4) return '';
+    const cout = l => { let mieux = 1e9;
+      for (let b = Math.round(n * 0.3); b <= n * 0.8; b++) for (const q of [0.2, 0.28, 0.36, 0.45, 0.55]) for (const a of [0, 0.15, 0.3]) {
+        let c = 0; for (let y = 0; y < n && c < mieux; y++) { const e = l[y] - W * (y < b ? a + (1 - a) * (y + 1) / b : q); c += e > 1 ? 3 * (e - 1) : Math.min(-e, 0.35 * W); }
+        if (c < mieux) mieux = c;
+      }
+      return mieux; };
+    const haut = cout(l), bas = cout(l.slice().reverse()); return haut < bas * 0.85 ? 'up' : bas < haut * 0.85 ? 'down' : '';
+  }
   // Flèche en fond (moitié droite de la case) : 'up', 'down' ou ''
   function readArrow(img, cell) {
     const W = img.w, d = img.d, ac = ARROW[cell.c];
@@ -513,6 +551,7 @@
       for (let x = bx0; x <= bx1; x++) if (keep.has(lab[y * w + x])) { if (lo < 0) lo = x; hi = x; }
       widths.push(lo < 0 ? 0 : hi - lo + 1);
     }
+    const sens = sensFleche(widths); if (sens) return sens;
     const k = Math.max(1, Math.floor(widths.length * 0.4));
     const top = widths.slice(0, k).reduce((s, v) => s + v, 0), bot = widths.slice(-k).reduce((s, v) => s + v, 0);
     if (top > bot * 1.2) return 'up';
@@ -541,8 +580,7 @@
   const KEYS = ['pk', 'ty', 'st', 'hp', 'ra', 'ex', 'il'], ARROWED = { pk: 1, hp: 1, ra: 1, ex: 1 };
   // Renvoie les essais du plus ancien au plus récent : [{fb, text:{pk,ty,...}}]
   function readCartodle(OCRAD, img) {
-    const rows = findRows(img);
-    return rows.map(r => {
+    const rows = findRows(img), essais = rows.map(r => {
       const fb = {}, text = {};
       r.cells.forEach((cell, k) => {
         const key = KEYS[k];
@@ -550,8 +588,9 @@
         if (ARROWED[key]) fb[key].a = cell.c === 'g' ? '' : readArrow(img, cell);
         text[key] = OCRAD ? readText(OCRAD, img, cell) : '';
       });
-      return { fb, text };
+      return { fb, text, h: Math.min(...r.cells.map(c => c.h)) };
     }).reverse();
+    essais.plusieurs = !!rows.plusieurs; return essais;
   }
 
   // Retrouve la carte jouée d’après le texte lu dans ses cases ; renvoie [{i, cost}] du plus probable au moins probable

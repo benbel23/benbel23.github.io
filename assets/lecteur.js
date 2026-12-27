@@ -33,6 +33,16 @@
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = (y * 2 * im.w + x * 2) * 4, b = i + im.w * 4, o = (y * w + x) * 4; for (let c = 0; c < 3; c++) d[o + c] = (im.d[i + c] + im.d[i + 4 + c] + im.d[b + c] + im.d[b + 4 + c]) >> 2; d[o + 3] = 255; }
     return { w, h, d };
   }
+  // Réduit une image en moyennant exactement les pixels couverts
+  function reduire(im, k) {
+    const w = Math.max(1, Math.round(im.w * k)), h = Math.max(1, Math.round(im.h * k)), s = im.d, rang = new Float32Array(w * im.h * 3), d = new Uint8ClampedArray(w * h * 4);
+    const parts = (n, N) => { const f = N / n; return Array.from({ length: n }, (_, i) => { const a = i * f, b = Math.min(N, a + f), l = []; for (let j = Math.floor(a); j < b; j++) l.push([j, (Math.min(b, j + 1) - Math.max(a, j)) / (b - a)]); return l; }); };
+    parts(w, im.w).forEach((l, x) => { for (const [j, p] of l) for (let y = 0; y < im.h; y++) { const i = (y * im.w + j) * 4, o = (y * w + x) * 3; rang[o] += s[i] * p; rang[o + 1] += s[i + 1] * p; rang[o + 2] += s[i + 2] * p; } });
+    parts(h, im.h).forEach((l, y) => { for (let x = 0; x < w; x++) { let a = 0, b = 0, c = 0; for (const [j, p] of l) { const i = (j * w + x) * 3; a += rang[i] * p; b += rang[i + 1] * p; c += rang[i + 2] * p; } const o = (y * w + x) * 4; d[o] = a; d[o + 1] = b; d[o + 2] = c; d[o + 3] = 255; } });
+    return { w, h, width: w, height: h, d, data: d };
+  }
+  // Une capture de téléphone est haute, avec trois pixels là où l'ordinateur en a un : ramenée à 700 de large, tout se lit aussi bien et quatre fois plus vite
+  const alleger = im => (im.reduite.w > 900 && im.reduite.h > im.reduite.w * 1.2 ? Object.assign({}, im, { reduite: reduire(im.reduite, 700 / im.reduite.w), tel: true }) : im);
   // Agrandit une zone en douceur, la met en noir sur blanc, puis la fait lire
   function lireZone(im, x0, y0, x1, y1, ech, seuil, sombre) {
     const w = x1 - x0, h = y1 - y0, M = 12, W = Math.round(w * ech) + 2 * M, HH = Math.round(h * ech) + 2 * M, out = new Uint8ClampedArray(W * HH * 4).fill(255), L = new Float32Array(w * h);
@@ -45,7 +55,7 @@
     return ocrad()({ width: W, height: HH, data: out });
   }
   // Les mots lisibles du nom imprimé en haut d'une carte, encre sombre puis encre claire
-  const nomsImprimes = (im, c) => [[90, true], [185, false]].flatMap(([seuil, sombre]) => root.LocalOcr.clean(lireZone(im, c.x0 + Math.round(c.w * .05), Math.max(0, c.y0 + 1), Math.min(im.w, c.x0 + Math.round(c.w * .77)), Math.min(im.h, c.y0 + 1 + Math.round(c.w * .13)), 5, seuil, sombre)).split(/\s+/).map(t => t.replace(/[^a-z0-9&]/g, '')).filter(t => t.length > 2));
+  const nomsImprimes = (im, c, ech) => [[90, true], [185, false]].flatMap(([seuil, sombre]) => root.LocalOcr.clean(lireZone(im, Math.round(c.x0 + c.w * .05), Math.max(0, Math.round(c.y0 + 1)), Math.min(im.w, Math.round(c.x0 + c.w * .77)), Math.min(im.h, Math.round(c.y0 + 1 + c.w * .13)), ech, seuil, sombre)).split(/\s+/).map(t => t.replace(/[^a-z0-9&]/g, '')).filter(t => t.length > 2));
   const proches = (t, mini, tiret) => {   // les noms de Pokémon les plus proches d'un texte lu (« Porygon-Z » et « Porygon2 » ne diffèrent que par le tiret)
     const l = []; for (const m of noms) { if (Math.abs(m.n.length - t.length) > 3) continue; const q = root.LocalOcr.dist(t, m.n) / Math.max(t.length, m.n.length) + (tiret === false && m.tiret ? .06 : 0); if (q <= mini) l.push({ id: m.id, q, l: m.n.length }); }
     return l.sort((a, b) => a.q - b.q).slice(0, 4);
@@ -115,7 +125,9 @@
       if (!long) continue;
       // la toute première ligne est souvent floue : on prend la couleur un peu plus bas, là où les coins arrondis sont déjà passés
       let x0 = Math.round((long.x0 + long.x1) / 2), x1 = x0; const H = (long.x1 - long.x0) * .2, y2 = Math.min(im.h - 1, y + Math.round(H * .05)); long.teinte = px(Math.round(long.x0 + (long.x1 - long.x0) * .2), y2); if (!vive(long.teinte)) continue;
-      for (let k = Math.round(H * .05); k < H * .16 && y + k < im.h; k++) { while (x0 > 0 && pareil(px(x0 - 1, y + k), long.teinte, 24)) x0--; while (x1 < im.w - 1 && pareil(px(x1 + 1, y + k), long.teinte, 24)) x1++; }
+      // on s'étend jusqu'aux deux bords, en enjambant les étoiles du décor
+      const saut = Math.max(3, Math.round(im.w * .02)), pousser = (x, Y, sens) => { for (;;) { let j = 1; while (j <= saut && !(x + sens * j >= 0 && x + sens * j < im.w && pareil(px(x + sens * j, Y), long.teinte, 24))) j++; if (j > saut) return x; x += sens * j; } };
+      for (let k = Math.round(H * .05); k < H * .16 && y + k < im.h; k++) { x0 = pousser(x0, y + k, -1); x1 = pousser(x1, y + k, 1); }
       if (x1 - x0 < mini) continue;
       const m = Math.round((x1 - x0) * .025); let y1 = y; while (y1 < im.h && (pareil(px(x0 + m, y1), long.teinte, 20) || pareil(px(x1 - m, y1), long.teinte, 20))) y1++;
       const h = y1 - y; if (h > (x1 - x0) * .05 && h < (x1 - x0) * .4) bandes.push({ x0, x1, y0: y, y1, teinte: long.teinte });
@@ -127,7 +139,8 @@
       const fond = .299 * b.teinte[0] + .587 * b.teinte[1] + .114 * b.teinte[2], pas = (b.x1 - b.x0) / 3.92, marge = Math.round(.03 * pas), x0 = Math.round(b.x0 + .09 * pas), x1 = Math.round(b.x1 - .09 * pas); let mieux = null, mots4 = false;
       for (const e of [588, 735, 441]) { if (e !== 588 && !mots4) break; for (const k of [.5, .6, .42]) {
         const lignes = lireZone(im, x0, b.y0 + marge, x1, Math.max(b.y0 + marge + 8, b.y1 - marge), Math.min(7, Math.max(.5, e / pas)), fond * k, true).split('\n').map(l => root.LocalOcr.clean(l).split(/[^a-z0-9&]+/).filter(Boolean)).filter(l => l.length);
-        for (const mots of lignes) { if (mots.length > 3) mots4 = true; const r = quatreNoms(mots); if (r && (!mieux || r.note < mieux.note)) mieux = Object.assign(r, { titre: lignes[0] !== mots ? lignes[0].join(' ') : '' }); }
+        // sur un écran étroit, les quatre noms passent parfois sur deux lignes
+        for (const mots of lignes.concat(lignes.slice(1).map((l, i) => lignes[i].concat(l)))) { if (mots.length > 3) mots4 = true; const r = quatreNoms(mots); if (r && (!mieux || r.note < mieux.note)) mieux = Object.assign(r, { titre: lignes[0] !== mots ? lignes[0].join(' ') : '' }); }
         if (mieux && mieux.note < .08) break;
       } if (mieux && mieux.note < .08) break; }
       return mieux ? { ids: mieux.ids, note: mieux.note } : { ids: null };
@@ -214,10 +227,11 @@
   // Chaque lecteur rend { sur: 0 à 1, ... } : à quel point on reconnaît ce jeu, et ce qui a été lu
   const LECTEURS = {
     cartodle(im) {
-      const O = root.LocalOcr, D = root.DATA; if (!O.readCartodle(null, im.reduite).length) return { sur: 0 };
+      const O = root.LocalOcr, D = root.DATA; let vue = im.reduite, places = O.readCartodle(null, vue); if (!places.length) return { sur: 0 };
+      if (places[0].h > 190) { const demie = moitie(vue), p = O.readCartodle(null, demie); if (p.length === places.length) { vue = demie; places = p; } }   // écran très fin : la moitié des pixels suffit
       const essais = [], doutes = [];
-      for (const r of O.readCartodle(ocrad(), im.reduite)) {
-        const m = O.matchCartodleCard(D, r.text); if (!m.length) continue;
+      for (const r of O.readCartodle(ocrad(), vue)) {
+        const m = O.matchCartodleCard(D, r.text); if (!m.length || (places.plusieurs && m[0].cost > 7)) continue;
         const i = m[0].i; if (m[0].cost > 4.5 || (m[1] && m[1].cost - m[0].cost < 0.6)) doutes.push(i);
         essais.push({ card: i, fb: r.fb });
       }
@@ -234,8 +248,9 @@
       const D = root.DATA, O = root.LocalOcr, C = decalque(); if (!especes) especes = D.species.map((s, i) => ({ id: i + 1, n: net(s[0]), types: s[2].map(t => D.types[t]), gen: s[1], root: s[5] }));
       if (C) {   // d'abord par décalque, avec la police du jeu ; à défaut, lettre par lettre
         let vue = im.reduite, places = O.readVoisins(null, vue, especes, true);
-        const large = places.filter(x => x.geo).map(x => x.geo.w).sort((a, b) => a - b); if (large.length && large[large.length >> 1] > 190) { vue = moitie(vue); places = O.readVoisins(null, vue, especes, true); }   // écran très fin : la moitié des pixels suffit
-        const lus = new Map(), nomLu = (c, s) => { if (!lus.has(c)) lus.set(c, nomsImprimes(vue, c)); return Math.min(1, ...lus.get(c).map(t => O.dist(t, s.n) / Math.max(t.length, s.n.length))); };
+        // la police se compare à taille d'écran d'ordinateur, des cartes d'environ 112 points de large ; le nom imprimé sur l'image, lui, se lit au plus fin
+        const larges = places.filter(x => x.geo).map(x => x.geo.w).sort((a, b) => a - b), large = larges[larges.length >> 1]; if (large > 145) { const p = reduire(im.entiere, 112 / large * im.reduite.w / im.entiere.w), l = O.readVoisins(null, p, especes, true); if (l.length >= places.length) { vue = p; places = l; } }
+        const f = im.entiere.w / vue.w, lus = new Map(), nomLu = (c, s) => { if (!lus.has(c)) lus.set(c, nomsImprimes(im.entiere, { x0: c.x0 * f, y0: c.y0 * f, w: c.w * f }, Math.max(1, 5 / f))); return Math.min(1, ...lus.get(c).map(t => O.dist(t, s.n) / Math.max(t.length, s.n.length))); };
         const r = C.lireVoisins(vue, places, especes, nomLu), l = r ? r.res : [], n = l.filter(x => x.id).length;
         if (n > 5) {
           const flous = l.filter(x => (x.id ? !x.sure : n < 9 && !x.geo.deduite));   // pour les cartes hésitantes seulement, on demande aussi son avis à l'ancienne lecture
@@ -254,10 +269,11 @@
       if (!noms) noms = root.DATA.species.map((s, i) => ({ id: i + 1, n: net(s[0]), tiret: s[0].includes('-') }));
       const grille = grilleConnexions(im.reduite); if (grille) return { sur: Math.max(.6, grille.sur), grille };
       const compter = l => l.filter(x => x && x.score <= .2).length;
-      let lus = root.LocalOcr.readNames(ocrad(), im.reduite, noms, 16), nets = compter(lus);
-      if (nets < 12) { const clair = sansFondSombre(im.reduite), l = clair && root.LocalOcr.readNames(ocrad(), clair, noms, 16); if (l && compter(l) > nets) { lus = l; nets = compter(l); } }
+      const reglage = { fin: performance.now() + 7000, ech: im.tel ? 2 : 0 };
+      let lus = root.LocalOcr.readNames(ocrad(), im.reduite, noms, 16, reglage), nets = compter(lus);
+      if (nets < 12 && performance.now() < reglage.fin) { const clair = sansFondSombre(im.reduite), l = clair && root.LocalOcr.readNames(ocrad(), clair, noms, 16, reglage); if (l && compter(l) > nets) { lus = l; nets = compter(l); } }
       // Un texte quelconque « contient » toujours quelques noms lus de travers (écart proche de 0,3) : ce sont les noms bien lus qui font reconnaître le jeu
-      return { sur: nets < 4 ? 0 : nets < 5 ? .1 : .35 + .65 * nets / 16, noms: lus };
+      return { sur: nets < 4 ? 0 : nets < 8 ? .1 : .35 + .65 * nets / 16, noms: lus };
     }
   };
   // Du plus rapide et du plus sûr au plus lent. Au-dessus de NET, c'est ce jeu. Sur la page d'un jeu, une capture difficile est acceptée dès MINI : mieux vaut corriger que tout retaper.
@@ -275,7 +291,9 @@
   }
   // depuis : le jeu affiché. On le croit d'abord, mais une capture d'un autre jeu est reconnue quand même.
   function lire(im, depuis) {
-    if (!LECTEURS[depuis]) return deviner(im);
+    im = alleger(im); if (!LECTEURS[depuis]) return deviner(im);
+    // Cartodle et Voltorbe se reconnaissent d'un coup d'œil : autant vérifier avant une lecture plus longue
+    if (depuis === 'connexions' || depuis === 'classeur') for (const j of ['cartodle', 'voltorbe']) { const v = LECTEURS[j](im); if (v.sur > .95) return Object.assign(v, { jeu: j }); }
     if (depuis === 'connexions') { const v = LECTEURS.classeur(im); if (v.sur >= NET.classeur) return Object.assign(v, { jeu: 'classeur' }); }
     const r = Object.assign(LECTEURS[depuis](im), { jeu: depuis });
     if (r.sur >= NET[depuis]) return r;
@@ -283,6 +301,6 @@
     if (autre.sur > Math.max(r.sur, .45)) return autre;
     return r.sur >= MINI[depuis] ? r : { sur: 0 };
   }
-  root.Lecteur = { lire, deviner, LECTEURS, chercherBandes, reperer, lireCase, trancherVoltorbe };
+  root.Lecteur = { lire, deviner, alleger, reduire, LECTEURS, chercherBandes, reperer, lireCase, trancherVoltorbe };
   if (fil) root.onmessage = async e => { const { n, im, depuis } = e.data; let r = null, erreur = null; await root.Decalque.preparer(); try { r = lire(im, depuis); } catch (x) { erreur = String(x && x.message || x); } root.postMessage({ n, r, erreur }); };
 })(typeof window !== 'undefined' ? window : self);

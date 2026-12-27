@@ -30,7 +30,7 @@
     s.setAttribute('aria-hidden', 'true'); if (cls) s.setAttribute('class', cls); u.setAttribute('href', '#' + id); s.append(u); return s;
   }
   const eclat = () => el('span', { class: 'eclat' });
-  const nombre = n => n.toLocaleString('fr-FR');
+  const nombre = n => n.toLocaleString('fr-FR').replace(/\u202f/g, '\u00a0');
   const plural = (n, un, plusieurs) => nombre(n) + ' ' + (n > 1 ? plusieurs : un);
   const enumere = l => (l.length < 2 ? l.join('') : l.slice(0, -1).join(', ') + ' et ' + l[l.length - 1]);
   function debounce(fn, ms) { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; }
@@ -38,6 +38,10 @@
   const aujourdhui = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
   const jourLisible = j => { const [a, m, d] = j.split('-').map(Number); return new Date(a, m - 1, d).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' }); };
   const calme = matchMedia('(prefers-reduced-motion: reduce)');
+  const tactile = matchMedia('(hover: none), (pointer: coarse)'), petit = matchMedia('(max-width: 860px)');   // mêmes seuils que style.css
+  const COLLE = () => (tactile.matches ? 'Montre' : 'Colle');
+  const iphone = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const enHaut = () => window.scrollTo({ top: 0, behavior: calme.matches ? 'auto' : 'smooth' });
   const copie = o => JSON.parse(JSON.stringify(o));
 
   let avisMinuteur = 0;
@@ -100,8 +104,9 @@
     const avant = vue, echange = () => {
       vue = v;
       VUES.forEach(n => { $('#v-' + n).hidden = n !== v; const t = $('#t-' + n); if (t) { if (n === v) t.setAttribute('aria-current', 'page'); else t.removeAttribute('aria-current'); } });
-      document.title = (NOM[v] ? NOM[v] + ', ' : '') + 'Coup de pouce HoloPocket';
+      document.title = (NOM[v] ? NOM[v] + ', ' : '') + 'Coup de pouce HoloPocket'; document.body.dataset.vue = v; teinter(v);
       if (CLE_DE[v]) dessiner[CLE_DE[v]](); else if (v === 'accueil') dessinerAccueil();
+      dessinerBarre();
       if (avant !== null) window.scrollTo(0, 0);
       marquerBooster(v === 'accueil' ? avant : null);
     };
@@ -110,6 +115,9 @@
     if (avant === 'accueil') marquerBooster(v);
     try { const t = document.startViewTransition(echange); t.finished.catch(() => {}).then(() => marquerBooster(null)); t.ready.catch(() => {}); } catch (e) { echange(); }
   }
+  // Sur téléphone, le haut de l'écran (barre du navigateur ou de l'appli) prend la couleur du jeu
+  const teintes = $$('meta[name="theme-color"]').map(m => [m, m.content]);
+  function teinter(v) { const c = v !== 'accueil' && petit.matches ? getComputedStyle($('#v-' + v + ' .bande')).getPropertyValue('--c').trim() : ''; teintes.forEach(([m, t]) => { m.content = c.startsWith('#') ? c : t; }); }
   const aller = v => { if (lireHash() === v) afficher(v); else location.hash = v; };
   window.addEventListener('hashchange', () => { if (location.hash === '#contenu') return; afficher(lireHash()); });
 
@@ -244,16 +252,16 @@
       let ajoutes = 0, revus = 0;
       r.essais.forEach(x => { const p = S.cd.hist.find(h => h.card === x.card); if (p) { p.fb = x.fb; delete p.neuf; revus++; } else { S.cd.hist.push(x); ajoutes++; } });
       change('cd');
-      const noms = r.essais.map(x => D.cards[x.card][0]).join(', ');
-      return { titre: plural(r.essais.length, 'essai lu', 'essais lus'), texte: (neuf ? 'La partie précédente a été remise à zéro. ' : '') + noms + '. '
-        + (r.doutes.length ? 'À vérifier : ' + r.doutes.map(i => D.cards[i][0] + ' (' + H.cardSet(i)[1] + ')').join(', ') + '.' : revus && !ajoutes ? 'Leurs couleurs sont à jour.' : 'Jette un œil aux couleurs avant de jouer.') };
+      const noms = r.essais.map(x => D.cards[x.card][0]).join(', '), doutes = r.doutes.map(i => D.cards[i][0] + ' (' + H.cardSet(i)[1] + ')').join(', ');
+      return { titre: plural(r.essais.length, 'essai lu', 'essais lus'), court: (neuf ? 'Nouvelle partie. ' : '') + noms + '.' + (doutes ? ' À vérifier : ' + doutes + '.' : ''), texte: (neuf ? 'La partie précédente a été remise à zéro. ' : '') + noms + '. '
+        + (doutes ? 'À vérifier : ' + doutes + '.' : revus && !ajoutes ? 'Leurs couleurs sont à jour.' : 'Jette un œil aux couleurs avant de jouer.') };
     },
     voltorbe(r) {
       const g = r.grille, n = g.doubts.length, sauves = g.retrouves || []; S.vb = Object.assign(NEUF.vb(), { rows: g.rows, cols: g.cols, known: Array.from(g.known), doubts: n ? g.doubts : [] }); change('vb'); remplirIndices();
       if (n) return { titre: 'Grille lue, avec ' + plural(n, 'doute', 'doutes'), texte: 'Vérifie ' + (n > 1 ? 'les nombres entourés' : 'le nombre entouré') + ' avant de jouer.' };
       if (!g.coherent) return { titre: 'Lecture douteuse', texte: 'Les totaux ne collent pas. Vérifie les cases d’indice.' };
       const dire = x => (x.k === 'rows' ? 'ligne ' : 'colonne ') + (x.idx + 1) + ', ' + (x.j ? x.v + ' Voltorbe' : plural(x.v, 'point', 'points'));
-      return { titre: 'Grille lue', texte: !sauves.length ? 'Les totaux des lignes et des colonnes collent.' : sauves.length < 3 ? (sauves.length > 1 ? 'Deux chiffres étaient brouillés, les totaux les ont retrouvés : ' : 'Un chiffre était brouillé, les totaux l’ont retrouvé : ') + enumere(sauves.map(dire)) + '.' : 'Plusieurs chiffres étaient brouillés, les totaux les ont retrouvés.' };
+      return { titre: 'Grille lue', court: sauves.length ? undefined : '', texte: !sauves.length ? 'Les totaux des lignes et des colonnes collent.' : sauves.length < 3 ? (sauves.length > 1 ? 'Deux chiffres étaient brouillés, les totaux les ont retrouvés : ' : 'Un chiffre était brouillé, les totaux l’ont retrouvé : ') + enumere(sauves.map(dire)) + '.' : 'Plusieurs chiffres étaient brouillés, les totaux les ont retrouvés.' };
     },
     classeur(r) {
       // Le jeu a toujours une solution : si la lecture n'en donne pas, on essaie les autres lectures possibles des cartes
@@ -266,9 +274,8 @@
         for (const cb of combos.slice(0, 600)) { const t = ids.slice(); cb.forEach(x => { t[x.i] = x.id; }); if (H.solveBinder(t)) { ids = t; corriges = cb.map(x => x.i); break; } }
       }
       const flou = ids.filter((id, i) => !res[i].sure && !corriges.includes(i)), doute = flou.map(id => H.spName(id));
-      S.cl = { text: ids.map(id => H.spName(id)).join(', '), doutes: flou }; change('cl'); remplirChamps('cl');
-      let t = ''; if (res.some(x => !x.nameSure) || corriges.length) t += 'Si un nom diffère de la carte, c’est un Pokémon de mêmes types et de même génération : le rangement reste bon. ';
-      if (doute.length) t += 'À vérifier : ' + doute.join(', ') + '.';
+      S.cl = { text: ids.map(id => H.spName(id)).join(', '), doutes: flou, flous: ids.filter((id, i) => !res[i].nameSure || corriges.includes(i)) }; change('cl'); remplirChamps('cl');
+      const t = doute.length ? 'À vérifier : ' + doute.join(', ') + '.' : '';
       return ids.length >= 9 ? { titre: 'Les 9 cartes sont lues', texte: t } : { titre: plural(ids.length, 'carte lue', 'cartes lues') + ' sur 9', texte: 'Complète la liste à la main. ' + t, claude: true };
     },
     connexions(r) {
@@ -290,7 +297,7 @@
     S.cx = { text: texte, valides: trouves, doutes: flou }; if (seules) S.cx.total = n; change('cx'); remplirChamps('cx');
     const deja = trouves.length ? plural(trouves.length, 'groupe déjà trouvé', 'groupes déjà trouvés') + ', ' : '';
     if (lus < n) return { titre: deja + lus + ' noms lus sur ' + n, texte: 'Touche chaque case « ? » pour écrire le bon nom.', claude: true };
-    return { titre: deja ? deja + n + ' cases lues' : n === 16 ? 'Les 16 noms sont lus' : 'Les ' + n + ' cases sont lues', texte: flou.length ? 'À vérifier : ' + enumere(flou.map(H.spName)) + '.' : seules ? 'Les autres groupes sont déjà trouvés, je m’occupe du reste.' : !entier && n < 16 ? 'Il manque des cases sur l’image : complète la liste, ou colle une capture entière.' : '' };
+    return { titre: deja ? deja + n + ' cases lues' : n === 16 ? 'Les 16 noms sont lus' : 'Les ' + n + ' cases sont lues', texte: flou.length ? 'À vérifier : ' + enumere(flou.map(H.spName)) + '.' : seules ? 'Les autres groupes sont déjà trouvés, je m’occupe du reste.' : !entier && n < 16 ? 'Il manque des cases sur l’image : complète la liste, ou ' + COLLE().toLowerCase() + ' une capture entière.' : '' };
   }
   let lectureEnCours = null;
   async function recevoir(blob, depuis) {
@@ -310,14 +317,14 @@
       const j = r.jeu; dernier[j] = blob; if (reel[CLE_DE[j]]) quitterExemple(CLE_DE[j]);
       const dit = APPLIQUER[j](r);
       if (j !== depuis) { captures[depuis] = null; dessinerDepot(depuis); if (depuis !== 'accueil') dit.texte = 'C’était une capture de ' + NOM[j] + ', je t’ai amené ici. ' + dit.texte; }
-      captures[j] = Object.assign({ etat: 'lue', url }, dit); dessinerDepot(j); aller(j);
+      captures[j] = Object.assign({ etat: 'lue', url }, dit); dessinerDepot(j); aller(j); if (petit.matches) $('#' + CLE_DE[j] + '-mode').open = false; setTimeout(() => montrerReponse(j), 60);
     } catch (e) {
       if (lectureEnCours === moi) rater('Cette image n’a pas pu être lue', 'Essaie une capture en PNG ou en JPEG, ou remplis à la main.');
     } finally { clearTimeout(lent); if (lectureEnCours === moi) lectureEnCours = null; }
   }
   // La case de dépôt : elle brille tant qu'il n'y a rien à jouer
   function dessinerDepot(v) {
-    const c = captures[v];
+    const c = reel[CLE_DE[v]] ? null : captures[v];       // pendant un exemple, la vraie capture n'a rien à dire
     if (v === 'accueil') {
       const p = $('#pose .pose-carte'), im = $('img', p); if (im) im.remove(); p.classList.remove('lecture');
       if (c) { p.append(el('img', { src: c.url, alt: 'Ta capture' })); p.classList.toggle('lecture', c.etat === 'lecture'); }
@@ -326,19 +333,40 @@
     const place = $('#place-' + v); if (!place) { if (c && c.etat === 'ratee') avis(c.titre + '. ' + c.texte); return; }
     place.textContent = '';
     if (!LISIBLES.includes(v)) { if (c && c.etat === 'ratee') { avis(c.titre + '. ' + c.texte); captures[v] = null; } if (v === 'coffre') dessiner.mm(); return; }
-    const vide = !enCours[CLE_DE[v]]() && !c, tactile = matchMedia('(hover: none)').matches;
+    const joue = !!enCours[CLE_DE[v]](), vide = !joue && !c, bande = place.closest('.bande');
+    const claude = c && c.claude && lecteurClaude && dernier[v] && (v === 'connexions' || v === 'classeur') ? el('button', { class: 'lien', type: 'button', onclick: () => lireAvecClaude(v) }, 'Demander à Claude de la lire') : null;
+    // Sur téléphone, la bande se réduit à une ligne dès qu'il y a un coup à jouer : l'écran est pour la réponse
+    const serree = petit.matches && (joue || v === 'cartodle' ? !(c && c.etat === 'ratee' && !joue) : !!c && c.etat === 'lue');
+    bande.classList.toggle('serree', serree);
+    if (serree) {
+      const suite = c && (c.court === undefined ? c.texte : c.court);
+      place.append(el('p', { class: 'etat' }, c ? [el('strong', { text: suite ? c.titre.replace(/([^.…!?])$/, '$1.') : c.titre }), suite ? ' ' + suite : null] : reel[CLE_DE[v]] ? 'Un exemple' : joue ? 'Partie en cours' : $('.but', bande).textContent, claude ? [' ', claude] : null));
+      if (c) place.append(el('button', { class: 'vignette-capture' + (c.etat === 'lecture' ? ' lecture' : ''), type: 'button', 'aria-label': 'Voir la capture', onclick: () => ouvrirLoupe(c.url, v) }, el('img', { src: c.url, alt: '' })));
+      return;
+    }
     place.append(el('button', { class: 'depot' + (vide ? ' brille' : c ? ' pleine' : ' compact'), type: 'button', onclick: () => choisir(v) }, vide ? eclat() : null,
       el('span', { class: 'vue-capture' + (c && c.etat === 'lecture' ? ' lecture' : '') }, c ? el('img', { src: c.url, alt: '' }) : svg('i-capture')),
-      el('span', {}, el('strong', { text: c ? c.titre : 'Colle ta capture' }), el('span', { class: 'suite', text: c ? c.texte : tactile ? 'Touche ici pour choisir l’image. Le site la lit sur ton appareil.' : 'Ctrl + V, glisse l’image, ou clique ici pour choisir le fichier.' }))));
-    if (c && c.etat !== 'lecture') place.append(el('div', { class: 'capture-note', style: 'margin-top: 8px' }, el('button', { class: 'lien', type: 'button', onclick: () => ouvrirLoupe(c.url) }, 'Voir la capture'),
-      el('button', { class: 'lien', type: 'button', onclick: () => choisir(v) }, 'En lire une autre'),
-      c.claude && lecteurClaude && dernier[v] && (v === 'connexions' || v === 'classeur') ? el('button', { class: 'lien', type: 'button', onclick: () => lireAvecClaude(v) }, 'Demander à Claude de la lire') : null));
+      el('span', {}, el('strong', { text: c ? c.titre : COLLE() + ' ta capture' }), el('span', { class: 'suite', text: c ? c.texte : tactile.matches ? 'Touche ici pour la choisir dans ta galerie. Elle reste sur ton appareil.' : 'Ctrl + V, glisse l’image, ou clique ici pour choisir le fichier.' }))));
+    if (vide && peutColler()) place.append(el('div', { class: 'capture-note' }, el('button', { class: 'lien', type: 'button', onclick: () => collerImage(v) }, 'Coller une image copiée')));
+    if (c && c.etat !== 'lecture') place.append(el('div', { class: 'capture-note' }, el('button', { class: 'lien', type: 'button', onclick: () => ouvrirLoupe(c.url, v) }, 'Voir la capture'),
+      el('button', { class: 'lien', type: 'button', onclick: () => choisir(v) }, 'En lire une autre'), peutColler() ? el('button', { class: 'lien', type: 'button', onclick: () => collerImage(v) }, 'Coller') : null, claude));
   }
   function choisir(v) { cible = v; $('#fichier').click(); }
-  function ouvrirLoupe(url) { const d = $('#loupe'); $('img', d).src = url; if (d.showModal) d.showModal(); else d.setAttribute('open', ''); }
+  function ouvrirLoupe(url, v) {
+    const d = $('#loupe'), suite = $('#loupe-suite'); $('img', d).src = url; suite.textContent = '';
+    if (v && petit.matches) suite.append(el('button', { class: 'bouton', type: 'button', onclick: () => { d.close(); choisir(v); } }, 'En lire une autre'), peutColler() ? el('button', { class: 'bouton', type: 'button', onclick: () => { d.close(); collerImage(v); } }, 'Coller') : '');
+    if (d.showModal) d.showModal(); else d.setAttribute('open', '');
+  }
+  // Au doigt, pas de Ctrl + V : un bouton lit l'image copiée, là où le navigateur le permet
+  const peutColler = () => { if (!tactile.matches || !navigator.clipboard || !navigator.clipboard.read) return false; const p = document.permissionsPolicy || document.featurePolicy; try { return !p || !p.allowsFeature || p.allowsFeature('clipboard-read'); } catch (e) { return true; } };
+  async function collerImage(depuis) {
+    let copies = null; try { copies = await navigator.clipboard.read(); } catch (e) { avis('Ton navigateur n’a pas laissé lire l’image copiée. Choisis plutôt ta capture dans ta galerie.'); return; }
+    for (const x of copies) { const type = x.types.find(y => y.startsWith('image/')); if (type) { recevoir(await x.getType(type), depuis); return; } }
+    avis('Il n’y a pas d’image copiée. Sur ta capture, touche Copier, puis reviens ici.');
+  }
   const imageDans = liste => [...(liste || [])].find(f => f && f.type && f.type.startsWith('image/'));
   $('#fichier').addEventListener('change', e => { const f = imageDans(e.target.files); e.target.value = ''; if (f) recevoir(f, cible); });
-  document.addEventListener('click', e => { const b = e.target.closest('[data-choisir]'); if (b) choisir(b.dataset.choisir); const x = e.target.closest('[data-exemple]'); if (x) voirExemple(x.dataset.exemple); });
+  document.addEventListener('click', e => { const b = e.target.closest('[data-choisir]'); if (b) choisir(b.dataset.choisir); const x = e.target.closest('[data-exemple]'); if (x) voirExemple(x.dataset.exemple); const y = e.target.closest('[data-coller]'); if (y) collerImage(y.dataset.coller); });
   document.addEventListener('paste', e => {
     const c = e.clipboardData; if (!c) return;
     let f = imageDans(c.files); if (!f) { const it = [...(c.items || [])].find(x => x.kind === 'file' && x.type.startsWith('image/')); f = it && it.getAsFile(); }
@@ -349,7 +377,9 @@
   document.addEventListener('dragover', e => { if (porteFichier(e)) e.preventDefault(); });
   document.addEventListener('dragleave', e => { if (porteFichier(e) && --survol <= 0) { survol = 0; document.body.classList.remove('survol'); } });
   document.addEventListener('drop', e => { survol = 0; document.body.classList.remove('survol'); if (!porteFichier(e)) return; e.preventDefault(); const f = imageDans(e.dataTransfer.files); if (f) recevoir(f); });
-  $('#loupe button').addEventListener('click', () => $('#loupe').close());
+  $('#loupe-fermer').addEventListener('click', () => $('#loupe').close());
+  $('#barre-capture').addEventListener('click', () => choisir(vue)); $('#barre-coller').addEventListener('click', () => collerImage(vue));
+  $$('[data-coller]').forEach(b => { b.hidden = !peutColler(); });
   $('#loupe').addEventListener('click', e => { if (e.target === e.currentTarget) e.currentTarget.close(); });
 
   // Quand la page tourne dans Claude, il peut lire une capture difficile, seulement si on le demande
@@ -371,7 +401,27 @@
   }
   (async () => { try { if (!window.claude || typeof window.claude.use !== 'function') return; const s = await window.claude.use('sample'); const l = s && await s.limits().catch(() => null); if (l && l.images) lecteurClaude = s; } catch (e) { /* hors de Claude */ } })();
 
-  const dessiner = {};
+  // =====================================================================
+  // Sur téléphone, le prochain coup reste sous le pouce, au-dessus des onglets
+  // =====================================================================
+  const dessiner = {}, coups = {};      // par jeu : { petit, grand, gestes, large } ou rien
+  const barre = $('#barre');
+  function coup(k, c) { coups[k] = c || null; if (vue === JEU_DE[k]) dessinerBarre(); }
+  function dessinerBarre() {
+    const c = coups[CLE_DE[vue]], ici = barre.contains(document.activeElement); barre.hidden = !c; document.body.classList.toggle('avec-barre', !!c); if (!c) return;
+    barre.style.setProperty('--c', getComputedStyle($('#v-' + vue)).getPropertyValue('--c')); barre.classList.toggle('large', !!c.large);
+    const lisible = LISIBLES.includes(vue) && !c.seul; $('#barre-capture').hidden = !lisible; $('#barre-coller').hidden = !lisible || !iphone || !peutColler();
+    const dit = $('#barre-texte'), neuf = [c.petit ? el('span', { text: c.petit }) : '', el('strong', { text: c.grand })];
+    if (dit.textContent !== neuf.map(x => (x ? x.textContent : '')).join('')) dit.replaceChildren(...neuf);
+    $('#barre-gestes').replaceChildren(...(c.gestes || []).filter(Boolean)); if (ici && c.gestes && c.gestes.length) c.gestes[0].focus({ preventScroll: true });
+  }
+  const geste = (texte, faire, attrs) => el('button', Object.assign({ class: 'bouton', type: 'button', onclick: faire }, attrs || {}), texte);
+  if (window.ResizeObserver) new ResizeObserver(() => document.body.style.setProperty('--hb', barre.offsetHeight + 'px')).observe(barre);
+  // Un écran qui change de forme (rotation, écran partagé) : ce qui dépend de la largeur est redessiné
+  let etaitPetit = petit.matches;
+  petit.addEventListener('change', () => { if (petit.matches === etaitPetit) return; etaitPetit = petit.matches; teinter(vue); const k = CLE_DE[vue]; if (k) dessiner[k](); dessinerBarre(); });
+  // La réponse vient d'arriver : on la met à l'écran, même si la page avait défilé
+  function montrerReponse(j) { if (!petit.matches && innerHeight >= 560) return; const p = $('#v-' + j + ' .plan'); if (innerHeight < 560 && p) p.scrollIntoView({ block: 'start', behavior: 'auto' }); else window.scrollTo(0, 0); }
 
   // =====================================================================
   // Cartodle
@@ -433,8 +483,8 @@
     const t = el('textarea', { readonly: true, 'aria-hidden': 'true', style: 'position: fixed; top: 0; left: 0; opacity: 0' }); t.value = texte; document.body.append(t); t.select();
     let ok = false; try { ok = document.execCommand('copy'); } catch (e) { ok = false; } t.remove(); return ok;
   }
-  function boutonCopier(i) {
-    const texte = aTaper(i), nom = 'Copier « ' + texte + ' »', b = el('button', { class: 'bouton', id: 'cd-copier', type: 'button' }, svg('i-copier'), el('span', { text: nom })); let retour = 0;
+  function boutonCopier(i, court) {
+    const texte = aTaper(i), nom = court ? 'Copier' : 'Copier « ' + texte + ' »', b = el('button', { class: 'bouton' + (court ? '' : ' en-barre'), id: court ? 'barre-copier' : 'cd-copier', type: 'button', 'aria-label': court ? 'Copier « ' + texte + ' »' : null }, svg('i-copier'), el('span', { text: nom })); let retour = 0;
     b.addEventListener('click', async () => {
       const ok = await copier(texte); b.focus({ preventScroll: true });
       if (!ok) { avis('La copie est bloquée ici. Tape « ' + texte + ' » dans le jeu.'); return; }
@@ -460,11 +510,13 @@
     $('#cd-reset').hidden = !hist.length; $('#cd-tip').hidden = hist.length > 0;
 
     const jeton = ++jetonCd, sortie = $('#cd-out'), liste = $('#cd-liste'), o = optionsCd(S.cd.tmax), connus = hist.filter(h => !h.neuf), reste = H.cdCandidates(connus, o);
-    liste.textContent = '';
+    liste.textContent = ''; coup('cd', null); $('#v-cartodle .plan').classList.toggle('a-recopier', connus.length < hist.length);
     if (connus.length < hist.length) {
       const n = hist.findIndex(h => h.neuf) + 1; compte($('#cd-compte'), 'cd', reste.length, 'carte possible', 'cartes possibles', 'avant cet essai'); sortie.textContent = '';
-      sortie.append(el('div', { class: 'consigne' }, el('h2', { text: 'Recopie les couleurs de l’essai ' + n }), el('p', { text: 'Touche chaque case jusqu’à voir la même couleur que dans le jeu, puis tourne les flèches. Ou colle une capture, tout se remplit seul.' }),
-        el('button', { class: 'bouton', type: 'button', onclick: () => { hist.forEach(h => delete h.neuf); change('cd'); } }, 'C’est recopié, voir la suite'))); return;
+      const recopie = () => { hist.forEach(h => delete h.neuf); change('cd'); if (petit.matches) enHaut(); };
+      sortie.append(el('div', { class: 'consigne' }, el('h2', { text: 'Recopie les couleurs de l’essai ' + n }), el('p', { text: 'Touche chaque case jusqu’à voir la même couleur que dans le jeu, puis tourne les flèches. Ou ' + COLLE().toLowerCase() + ' une capture, tout se remplit seul.' }),
+        el('button', { class: 'bouton en-barre', type: 'button', onclick: recopie }, 'C’est recopié, voir la suite')));
+      coup('cd', { petit: 'Essai ' + n, grand: 'Recopie ses couleurs', gestes: [geste('C’est fait', recopie)] }); return;
     }
     compte($('#cd-compte'), 'cd', reste.length, 'carte possible', 'cartes possibles', hist.length ? '' : 'au départ, toutes les rares et mieux');
     if (!reste.length) {
@@ -475,12 +527,12 @@
       if (plusLarge) a.append(el('button', { class: 'bouton', type: 'button', onclick: () => { S.cd.tmax = plusLarge; remplirChamps('cd'); change('cd'); } }, 'Élargir les PV en jaune à ' + plusLarge));
       sortie.append(a); return;
     }
-    if (reste.length === 1) { sortie.textContent = ''; sortie.append(...vedette({ card: reste[0] }, 'C’est forcément elle', 'Joue-la, c’est la seule qui colle à tous tes indices.', el('button', { class: 'bouton creux', type: 'button', onclick: () => recommencer('cd') }, 'Nouvelle partie'))); return; }
+    if (reste.length === 1) { coup('cd', { petit: 'C’est forcément', grand: aTaper(reste[0]), gestes: [boutonCopier(reste[0], true)] }); sortie.textContent = ''; sortie.append(...vedette({ card: reste[0] }, 'C’est forcément elle', 'Joue-la, c’est la seule qui colle à tous tes indices.', el('button', { class: 'bouton creux', type: 'button', onclick: () => recommencer('cd') }, 'Nouvelle partie'))); return; }
     if (reste.length <= 40) liste.append(el('h2', { class: 'sous-titre', text: 'Les cartes encore possibles' }), el('div', { class: 'restantes' }, reste.map(i => { const c = D.cards[i]; return el('button', { class: 'vignette', type: 'button', onclick: () => { jouerCarte(i); window.scrollTo({ top: 0, behavior: calme.matches ? 'auto' : 'smooth' }); }, 'aria-label': 'J’ai joué ' + c[0] + ', ' + extension(i) + ', numéro ' + c[2] },
       carte(i), el('strong', { text: c[0] }), el('span', { text: extension(i) }), el('span', { text: 'n° ' + c[2] + ', ' + (c[6] || '?') + ' PV' }), el('span', { text: D.rarities[c[7]] }), D.illus[c[8]] ? el('span', { text: D.illus[c[8]].replace(/\s+/g, ' ') }) : null); })));
     const montrer = bons => {
       sortie.textContent = '';
-      const [b, ...autres] = bons;
+      const [b, ...autres] = bons; coup('cd', { petit: hist.length ? 'Tape dans le jeu' : 'Commence par', grand: aTaper(b.card), gestes: [boutonCopier(b.card, true)] });
       sortie.append(...vedette(b, hist.length ? 'Joue cette carte' : 'Commence par cette carte', 'Après elle, il en resterait environ\u00a0' + nombre(Math.max(1, Math.round(b.exp))) + '.', el('button', { class: 'bouton creux', type: 'button', onclick: () => jouerCarte(b.card) }, 'Je l’ai jouée')));
       if (autres.length) sortie.append(el('h3', { class: 'sous-titre', text: 'Ou une de celles-ci' }), el('div', { class: 'autres' }, autres.map(x => el('button', { class: 'autre', type: 'button', onclick: () => jouerCarte(x.card), 'aria-label': 'J’ai joué ' + D.cards[x.card][0] },
         carte(x.card), el('span', {}, el('strong', { style: 'color: var(--encre)', text: D.cards[x.card][0] }), H.cardSet(x.card)[1] + ', n° ' + D.cards[x.card][2])))));
@@ -528,9 +580,12 @@
     champ.addEventListener('blur', () => valider(true)); champ.addEventListener('change', () => { if (H.norm(champ.value) && D.nameIndex.has(H.norm(champ.value))) valider(true); });
     place.append(champ); champ.focus(); champ.select();
   }
+  // La longueur du plus long mot : la feuille de style y ajuste la taille du nom, pour ne jamais le couper sur un petit écran
+  const longueur = (...noms) => Math.max(...noms.map(n => Math.max(...n.split(/[\s-]+/).map(m => m.length))));
   function caseNom(k, noms, i, attrs, ...dedans) {
+    attrs = attrs || {}; if (noms[i]) attrs.style = (attrs.style ? attrs.style + '; ' : '') + '--n: ' + longueur(noms[i].id ? H.spName(noms[i].id) : noms[i].input);
     const p = noms[i], flou = p && p.id && (S[k].doutes || []).includes(p.id), cls = !p ? 'vide' : p.id ? (flou ? 'douteux' : '') : 'inconnu';
-    return el('button', Object.assign({ type: 'button', class: 'pokemon ' + cls, onclick: e => { if (!$('.correction', e.currentTarget)) corriger(k, e.currentTarget, noms, i); }, 'aria-label': 'Case ' + (i + 1) + ' : ' + (p ? (p.id ? H.spName(p.id) : p.input + ', inconnu') : 'vide') + '. Toucher pour corriger.' }, attrs || {}),
+    return el('button', Object.assign({ type: 'button', class: 'pokemon ' + cls, onclick: e => { if (!$('.correction', e.currentTarget)) corriger(k, e.currentTarget, noms, i); }, 'aria-label': 'Case ' + (i + 1) + ' : ' + (p ? (p.id ? H.spName(p.id) : p.input + ', inconnu') : 'vide') + '. Toucher pour corriger.' }, attrs),
       el('span', { class: 'numero', text: String(i + 1) }), p ? el('span', { text: p.id ? H.spName(p.id) : p.input === '?' ? '?' : p.input }) : null, p && p.fuzzy ? el('small', { text: 'lu « ' + p.input + ' »' }) : flou ? el('small', { text: 'à vérifier' }) : null, dedans);
   }
   function etatNoms(k, n, noms) { $('#v-' + JEU_DE[k] + ' .plan-noms').classList.toggle('complet', noms.length === n && noms.every(p => p.id)); ajuster($('#' + k + '-in')); $('#' + k + '-in-clear').hidden = !S[k].text; const ok = noms.filter(p => p.id).length; $('#' + k + '-status').textContent = noms.length ? ok + ' sur ' + n + ' reconnus' : ''; return ok; }
@@ -539,7 +594,7 @@
     if (noms.length > n) { sortie.append(alerte('Il y a trop de noms', 'Il en faut ' + n + ', tu en as ' + noms.length + '. Retire ceux en trop.')); return; }
     if (inconnus.length) sortie.append(alerte('Nom inconnu : ' + inconnus.join(', '), 'Touche la case rouge pour l’écrire autrement.'));
     else if (trous) sortie.append(alerte('Il manque ' + plural(trous, 'nom', 'noms'), 'Touche chaque case « ? » pour écrire le nom affiché dans le jeu.'));
-    else sortie.append(el('div', { class: 'consigne' }, el('h2', { text: noms.length ? 'Encore ' + plural(n - noms.length, 'nom', 'noms') : k === 'cx' ? 'Donne-moi la grille' : 'Donne-moi les neuf cartes' }), el('p', { class: 'doux', text: noms.length ? 'Garde l’ordre du jeu : ligne par ligne, de gauche à droite.' : 'Colle une capture en haut de la page, ou tape les noms dans l’ordre du jeu.' }),
+    else sortie.append(el('div', { class: 'consigne' }, el('h2', { text: noms.length ? 'Encore ' + plural(n - noms.length, 'nom', 'noms') : k === 'cx' ? 'Donne-moi la grille' : 'Donne-moi les neuf cartes' }), el('p', { class: 'doux', text: noms.length ? 'Garde l’ordre du jeu : ligne par ligne, de gauche à droite.' : COLLE() + ' une capture en haut de la page, ou tape les noms dans l’ordre du jeu.' }),
       noms.length ? null : el('button', { class: 'bouton creux', type: 'button', 'data-exemple': k }, 'Voir un exemple')));
   }
 
@@ -557,14 +612,14 @@
   dessiner.cx = function () {
     ruban('cx'); dessinerDepot('connexions');
     const noms = lireNoms('cx'); if (S.cx.total && noms.length > S.cx.total) delete S.cx.total;
-    const total = S.cx.total || 16, ok = etatNoms('cx', total, noms), g = $('#cx-grille'), sortie = $('#cx-out'); g.textContent = ''; sortie.textContent = '';
+    const total = S.cx.total || 16, ok = etatNoms('cx', total, noms), g = $('#cx-grille'), sortie = $('#cx-out'); g.textContent = ''; sortie.textContent = ''; coup('cx', null);
     const grille = el('div', { class: 'grille g4' }); g.append(grille);
     if (ok !== total || noms.length !== total) {
       for (let i = 0; i < Math.max(total, Math.min(noms.length, 20)); i++) grille.append(caseNom('cx', noms, i)); manqueNoms('cx', total, noms, sortie);
       if (ok === noms.length && [4, 8, 12].includes(ok)) sortie.append(el('button', { class: 'bouton creux', type: 'button', style: 'margin-top: 16px', onclick: () => { S.cx.total = ok; change('cx'); } }, 'Il ne reste que ces ' + ok + ' cases dans le jeu'));
       return;
     }
-    const ids = noms.map(p => p.id), sols = resoudreCx(ids, S.cx.valides), dejaFaits = s => { const m = masquesCx(ids, S.cx.valides); return s.map((x, k) => k).filter(k => m.includes(s[k].mask)); };
+    const nouvelle = () => recommencer('cx'), ids = noms.map(p => p.id), sols = resoudreCx(ids, S.cx.valides), dejaFaits = s => { const m = masquesCx(ids, S.cx.valides); return s.map((x, k) => k).filter(k => m.includes(s[k].mask)); };
     if (!sols.length) { for (let i = 0; i < total; i++) grille.append(caseNom('cx', noms, i)); sortie.append(alerte('Aucun découpage trouvé', 'Un des noms est sans doute mal lu. Touche une case pour le corriger.')); return; }
     if (S.cx.foundFor !== S.cx.text) { S.cx.foundFor = S.cx.text; S.cx.found = dejaFaits(sols[0]); S.cx.sol = 0; fixeCx = null; }
     const quel = Math.min(S.cx.sol || 0, sols.length - 1), sol = sols[quel], faits = (S.cx.found || []).filter(k => k < sol.length), groupeDe = i => sol.findIndex(x => x.mask & (1 << i));
@@ -576,8 +631,9 @@
     faits.forEach(k => grille.append(el('div', { class: 'bandeau', style: '--g: ' + TEINTES[k] }, el('strong', { text: sol[k].labels[0] }), el('span', { text: nomsDe(k).join(', ') }), el('button', { class: 'lien', type: 'button', onclick: () => defait(k) }, 'Annuler'))));
     ids.forEach((id, i) => { const k = groupeDe(i); if (faits.includes(k)) return; const la = k === actif;
       const c = caseNom('cx', noms, i, { style: '--gt: var(--noir); --g: ' + TEINTES[k] }, la ? eclat() : null); if (la) c.classList.add('brille'); $('.numero', c).textContent = String(k + 1); grille.append(c); });
-    if (actif === null) sortie.append(el('div', { class: 'consigne' }, el('h2', { text: 'Grille terminée' }), el('p', { class: 'doux', text: 'Tous les groupes sont validés.' }), el('button', { class: 'bouton', type: 'button', onclick: () => recommencer('cx') }, 'Nouvelle grille')));
-    else sortie.append(el('div', { class: 'consigne' }, el('p', { class: 'doux', text: 'Groupe ' + (actif + 1) + (faits.length ? ', ' + plural(faits.length, 'déjà validé', 'déjà validés') : ' sur ' + sol.length) }), el('h2', { text: sol[actif].labels.join(', ou ') }),
+    if (actif === null) { sortie.append(el('div', { class: 'consigne en-barre' }, el('h2', { text: 'Grille terminée' }), el('p', { class: 'doux', text: 'Tous les groupes sont validés.' }), el('button', { class: 'bouton', type: 'button', onclick: nouvelle }, 'Nouvelle grille'))); coup('cx', { grand: 'Grille terminée', gestes: [geste('Nouvelle grille', nouvelle)] }); }
+    else coup('cx', { petit: 'Groupe ' + (actif + 1) + ' sur ' + sol.length, grand: sol[actif].labels.join(', ou '), gestes: [geste('Validé', () => fait(actif))] });
+    if (actif !== null) sortie.append(el('div', { class: 'consigne en-barre' }, el('p', { class: 'doux', text: 'Groupe ' + (actif + 1) + (faits.length ? ', ' + plural(faits.length, 'déjà validé', 'déjà validés') : ' sur ' + sol.length) }), el('h2', { text: sol[actif].labels.join(', ou ') }),
       el('p', { text: 'Dans le jeu, sélectionne les quatre cases qui brillent :' }), el('ul', { class: 'quatre' }, nomsDe(actif).map(n => el('li', { text: n }))),
       el('button', { class: 'bouton', type: 'button', onclick: () => fait(actif) }, reste.length > 1 ? 'Groupe validé, au suivant' : 'Groupe validé')));
     sortie.append(el('div', { class: 'groupes', role: 'group', 'aria-label': 'Les groupes' }, sol.map((x, k) => { const f = faits.includes(k); return el('button', { class: 'groupe' + (f ? ' fait' : ''), type: 'button', 'aria-pressed': String(k === actif), style: '--gt: var(--noir); --g: ' + TEINTES[k], onclick: () => { if (f) defait(k); fixeCx = k; dessiner.cx(); } },
@@ -585,9 +641,12 @@
     if (sols.length > 1) sortie.append(el('div', { class: 'essais-autres' }, el('p', { class: 'doux', text: 'Plusieurs découpages collent. Tu vois le ' + (quel === 0 ? 'plus probable' : 'n° ' + (quel + 1)) + ', sur ' + Math.min(sols.length, 6) + '.' }), el('button', { class: 'lien', type: 'button', onclick: () => { S.cx.sol = (quel + 1) % Math.min(sols.length, 6); S.cx.found = dejaFaits(sols[S.cx.sol]); fixeCx = null; change('cx'); } }, 'Le jeu refuse ? Voir le suivant')));
   };
 
+  // Même lignée, mêmes types, même génération : deux noms possibles pour une carte dont le nom ne se lisait pas. Le rangement est le même.
+  const signature = id => H.lineage(id) + '/' + H.sp(id)[1] + '/' + H.spTypes(id).slice().sort().join('/');
+  const jumeaux = (id, noms) => D.species.map((_, i) => i + 1).filter(j => j !== id && signature(j) === signature(id) && !noms.some(p => p.id === j));
   dessiner.cl = function () {
     ruban('cl'); dessinerDepot('classeur');
-    const noms = lireNoms('cl'), ok = etatNoms('cl', 9, noms), g = $('#cl-grille'), sortie = $('#cl-out'); g.textContent = ''; sortie.textContent = '';
+    const noms = lireNoms('cl'), ok = etatNoms('cl', 9, noms), g = $('#cl-grille'), sortie = $('#cl-out'); g.textContent = ''; sortie.textContent = ''; coup('cl', null);
     const saisie = () => { const c = el('div', { class: 'classeur', style: '--ecart: 10px' }); for (let i = 0; i < Math.max(9, Math.min(noms.length, 12)); i++) c.append(el('div', { class: 'poche' }, caseNom('cl', noms, i))); g.append(c); };
     if (ok !== 9 || noms.length !== 9) { saisie(); manqueNoms('cl', 9, noms, sortie); return; }
     const sol = H.solveBinder(noms.map(p => p.id));
@@ -596,16 +655,18 @@
       sortie.append(alerte('Aucun rangement ne marche', flous.length ? 'Un nom est sans doute mal lu. Commence par ' + enumere(flous.map(p => H.spName(p.id))) + ' : touche ' + (flous.length > 1 ? 'les cases entourées' : 'la case entourée') + ' pour corriger.' : 'Un des neuf noms est sans doute mal recopié. Touche une case pour le corriger.')); return;
     }
     if (S.cl.posesDe !== S.cl.text) { S.cl.posesDe = S.cl.text; S.cl.poses = 0; }
-    const poses = Math.min(9, S.cl.poses || 0), commun = (a, b) => H.binderLink(sol[a], sol[b])[0] || '', court = (a, b) => commun(a, b).replace(/^lignée .*/, 'lignée');
+    const poses = Math.min(9, S.cl.poses || 0), L = Math.floor(poses / 3), lot = petit.matches ? Math.min(9, L * 3 + 3) : poses + 1, poser = n => { S.cl.poses = n; change('cl'); }, commun = (a, b) => H.binderLink(sol[a], sol[b])[0] || '', court = (a, b) => commun(a, b).replace(/^lignée .*/, 'lignée');
     const c = el('div', { class: 'classeur' });
-    sol.forEach((id, i) => { const la = i === poses, t = el('button', { type: 'button', class: 'pokemon' + (la ? ' brille' : i < poses ? ' posee' : ''), 'aria-label': 'Case ' + (i + 1) + ' : ' + H.spName(id) + (i < poses ? ', posée' : ''), onclick: () => { S.cl.poses = i < poses ? i : i + 1; change('cl'); } }, la ? eclat() : null,
-      el('span', { class: 'numero', text: String(i + 1) }), H.spName(id), el('span', { class: 'detail', text: H.spTypes(id).join(', ') }), el('span', { class: 'detail', text: 'Gén. ' + H.sp(id)[1] + ', lignée ' + H.lineage(id) }));
+    sol.forEach((id, i) => { const la = i >= poses && i < lot, autres = (S.cl.flous || []).includes(id) ? jumeaux(id, noms).map(H.spName) : [], t = el('button', { type: 'button', style: '--n: ' + Math.max(longueur(H.spName(id)), ...autres.map(n => .86 * longueur(n))), class: 'pokemon' + (la ? ' brille' : i < poses ? ' posee' : ''), 'aria-label': 'Case ' + (i + 1) + ' : ' + H.spName(id) + (i < poses ? ', posée' : ''), onclick: () => { S.cl.poses = i < poses ? i : i + 1; change('cl'); } }, la ? eclat() : null,
+      el('span', { class: 'numero', text: String(i + 1) }), H.spName(id), autres.map(n => el('span', { class: 'ou', text: 'ou ' + n })), el('span', { class: 'detail', text: H.spTypes(id).join(', ') }), el('span', { class: 'detail', text: 'Gén. ' + H.sp(id)[1] + ', lignée ' + H.lineage(id) }));
       const p = el('div', { class: 'poche' }, t); if (i % 3 < 2) p.append(el('span', { class: 'lienv', title: commun(i, i + 1), text: court(i, i + 1) })); if (i < 6) p.append(el('span', { class: 'lienb', title: commun(i, i + 3), text: court(i, i + 3) })); c.append(p); });
     g.append(c);
-    if (poses >= 9) sortie.append(el('div', { class: 'consigne' }, el('h2', { text: 'Page rangée' }), el('p', { class: 'doux', text: 'Les neuf cartes sont à leur place.' }), el('button', { class: 'bouton', type: 'button', onclick: () => recommencer('cl') }, 'Nouvelle page')));
-    else { const L = Math.floor(poses / 3), ou = ['en haut', 'au milieu', 'en bas'][L] + (L === 1 && poses % 3 === 1 ? '' : [' à gauche', ' au centre', ' à droite'][poses % 3]);
-      sortie.append(el('div', { class: 'consigne' }, el('p', { class: 'doux', text: 'Carte ' + (poses + 1) + ' sur 9' }), el('h2', { text: 'Pose ' + H.spName(sol[poses]) }), el('p', { text: 'Dans le jeu, mets cette carte ' + ou + ', comme sur la grille.' }),
-        el('button', { class: 'bouton', type: 'button', onclick: () => { S.cl.poses = poses + 1; change('cl'); } }, poses < 8 ? 'C’est posé, au suivant' : 'C’est posé'), el('p', { class: 'doux petit', style: 'margin-top: 20px', text: 'Les étiquettes vertes montrent ce que deux voisines ont en commun.' }))); }
+    const nouvelle = () => recommencer('cl');
+    if (poses >= 9) { sortie.append(el('div', { class: 'consigne en-barre' }, el('h2', { text: 'Page rangée' }), el('p', { class: 'doux', text: 'Les neuf cartes sont à leur place.' }), el('button', { class: 'bouton', type: 'button', onclick: nouvelle }, 'Nouvelle page'))); coup('cl', { grand: 'Page rangée', gestes: [geste('Nouvelle page', nouvelle)] }); }
+    else { const ou = ['en haut', 'au milieu', 'en bas'][L] + (L === 1 && poses % 3 === 1 ? '' : [' à gauche', ' au centre', ' à droite'][poses % 3]);
+      coup('cl', { petit: 'Ligne ' + ['du haut', 'du milieu', 'du bas'][L] + (poses % 3 ? ', la suite' : ''), grand: sol.slice(poses, lot).map(H.spName).join(', '), gestes: [geste(lot - poses > 1 ? 'Posées' : 'Posée', () => poser(lot))] });
+      sortie.append(el('div', { class: 'consigne en-barre' }, el('p', { class: 'doux', text: 'Carte ' + (poses + 1) + ' sur 9' }), el('h2', { text: 'Pose ' + H.spName(sol[poses]) }), el('p', { text: 'Dans le jeu, mets cette carte ' + ou + ', comme sur la grille.' }),
+        el('button', { class: 'bouton', type: 'button', onclick: () => poser(poses + 1) }, poses < 8 ? 'C’est posé, au suivant' : 'C’est posé'), el('p', { class: 'doux petit', style: 'margin-top: 20px', text: 'Les étiquettes vertes montrent ce que deux voisines ont en commun.' }))); }
   };
   for (const k of ['cx', 'cl']) {
     const t = $('#' + k + '-in');
@@ -622,23 +683,25 @@
   let fente = null;           // case du code en cours de changement
   dessiner.mm = function () {
     ruban('mm');
-    const m = S.mm, tour = $('#mm-tour'), hist = $('#mm-hist'), codes = $('#mm-codes'); tour.textContent = ''; hist.textContent = ''; codes.textContent = '';
+    const m = S.mm, tour = $('#mm-tour'), hist = $('#mm-hist'), codes = $('#mm-codes'); tour.textContent = ''; hist.textContent = ''; codes.textContent = ''; coup('mm', null);
     const reste = H.mmCandidates(m.hist), ouvert = m.hist.some(h => h.b === 4);
-    compte($('#place-coffre'), 'mm', reste.length, 'code possible', 'codes possibles');
+    compte($('#place-coffre'), 'mm', reste.length, 'code possible', 'codes possibles'); $('#v-coffre .bande').classList.toggle('serree', petit.matches);
     $('#mm-reset').hidden = !m.hist.length;
     if (!m.hist.length) hist.append(el('li', { class: 'doux', text: 'Tes codes joués s’afficheront ici.' }));
     m.hist.forEach((h, j) => hist.append(el('li', { class: 'ligne-code' }, el('span', { class: 'rang', text: String(j + 1) }), mini(h.g), el('span', { class: 'resultat' }, el('b', { style: '--p: var(--jeu-g)', 'aria-label': h.b + ' bien placées', text: String(h.b) }), el('b', { style: '--p: var(--jeu-y)', 'aria-label': h.w + ' ailleurs', text: String(h.w) })))));
     if (m.hist.length) hist.append(el('li', {}, el('button', { class: 'lien', type: 'button', onclick: () => { m.hist.pop(); m.cur = []; m.b = m.w = 0; change('mm'); } }, 'Retirer le dernier')));
-    if (ouvert) { tour.append(el('h2', { text: 'Coffre ouvert' }), el('p', { class: 'doux', style: 'margin: 6px 0 14px', text: 'En ' + plural(m.hist.length, 'essai', 'essais') + '.' }), el('div', { class: 'plaque brille vif' }, eclat(), m.hist.find(h => h.b === 4).g.map(k => el('span', { class: 'fente' }, ronde(k)))), el('div', { class: 'actions' }, el('button', { class: 'bouton', type: 'button', onclick: () => recommencer('mm') }, 'Nouveau coffre'))); return; }
+    if (ouvert) { tour.append(el('h2', { text: 'Coffre ouvert' }), el('p', { class: 'doux', style: 'margin: 6px 0 14px', text: 'En ' + plural(m.hist.length, 'essai', 'essais') + '.' }), el('div', { class: 'plaque brille vif' }, eclat(), m.hist.find(h => h.b === 4).g.map(k => el('span', { class: 'fente' }, ronde(k)))), el('div', { class: 'actions en-barre' }, el('button', { class: 'bouton', type: 'button', onclick: () => recommencer('mm') }, 'Nouveau coffre'))); coup('mm', { petit: 'En ' + plural(m.hist.length, 'essai', 'essais'), grand: 'Coffre ouvert', gestes: [geste('Nouveau coffre', () => recommencer('mm'))] }); return; }
     if (!reste.length) { tour.append(alerte('Aucun code ne colle', 'Un essai ou une réponse a été mal recopié. Retire le dernier essai et ressaisis-le.')); return; }
     const mieux = H.mmBest(reste), conseil = H.CODES[mieux.guess], perso = m.cur.length === 4 && m.cur.every(v => v != null) && m.cur.some((v, i) => v !== conseil[i]), code = perso ? m.cur : conseil;
     tour.append(el('h2', { text: perso ? 'Le code que tu as joué' : reste.length === 1 ? 'C’est forcément ce code' : 'Joue ce code' }), el('p', { class: 'doux', style: 'margin: 6px 0 14px', text: perso ? 'Touche une énergie pour la changer.' : reste.length === 1 ? 'C’est le seul qui colle à toutes les réponses.' : (mieux.isCand ? 'Il peut ouvrir le coffre. ' : '') + 'Au pire, il restera ' + plural(mieux.worst, 'code', 'codes') + '.' }));
     tour.append(el('div', { class: 'plaque' + (perso ? '' : ' brille vif'), style: perso ? 'background: var(--creux)' : '' }, perso ? null : eclat(), code.map((k, i) => el('button', { class: 'fente', type: 'button', 'aria-pressed': String(fente === i), 'aria-label': 'Énergie ' + (i + 1) + ' : ' + ENERGIES[k][0] + '. Toucher pour la changer.', onclick: () => { fente = fente === i ? null : i; dessiner.mm(); } }, ronde(k)))));
     if (fente !== null) tour.append(el('div', { class: 'palette', role: 'group', 'aria-label': 'Choisir l’énergie ' + (fente + 1) }, ENERGIES.map(([n], k) => el('button', { type: 'button', onclick: () => { m.cur = code.slice(); m.cur[fente] = k; fente = fente < 3 ? fente + 1 : null; change('mm'); } }, ronde(k), n))));
     tour.append(el('div', { class: 'actions', style: 'margin-top: 10px' }, perso ? el('button', { class: 'lien', type: 'button', onclick: () => { m.cur = []; fente = null; change('mm'); } }, 'Revenir au code conseillé') : fente === null ? el('button', { class: 'lien', type: 'button', onclick: () => { fente = 0; dessiner.mm(); } }, 'J’ai joué un autre code') : null));
+    const suivantMm = () => { m.hist.push({ g: code.slice(), b: m.b, w: m.w }); m.cur = []; m.b = m.w = 0; fente = null; change('mm'); if (petit.matches) enHaut(); };
     const choix = (cle, texte, teinte, autre) => el('div', { class: 'choix', style: '--p: ' + teinte }, el('span', {}, el('i', {}), texte), el('div', { class: 'chiffres', role: 'group', 'aria-label': texte }, [0, 1, 2, 3, 4].map(n => el('button', { type: 'button', 'aria-pressed': String(m[cle] === n), disabled: n + m[autre] > 4 && n !== 0, onclick: () => { m[cle] = n; change('mm'); } }, String(n)))));
     tour.append(el('fieldset', { class: 'demande' }, el('legend', { text: 'Qu’a répondu le coffre ?' }), choix('b', 'Bien placées', 'var(--jeu-g)', 'w'), choix('w', 'Bonne énergie, mauvaise place', 'var(--jeu-y)', 'b')),
-      el('div', { class: 'actions' }, el('button', { class: 'bouton', type: 'button', disabled: m.b === 3 && m.w === 1, onclick: () => { m.hist.push({ g: code.slice(), b: m.b, w: m.w }); m.cur = []; m.b = m.w = 0; fente = null; change('mm'); } }, 'Voir le code suivant')));
+      el('div', { class: 'actions en-barre' }, el('button', { class: 'bouton', type: 'button', disabled: m.b === 3 && m.w === 1, onclick: suivantMm }, 'Voir le code suivant')));
+    coup('mm', { petit: 'Réponse du coffre', grand: m.b + ' bien, ' + m.w + ' ailleurs', gestes: [geste('Code suivant', suivantMm, { disabled: m.b === 3 && m.w === 1 })] });
     if (reste.length > 1 && reste.length <= 12) codes.append(el('h3', { class: 'sous-titre', text: 'Les codes encore possibles' }), el('div', { class: 'codes' }, reste.map(c => mini(H.CODES[c]))));
   };
   $('#mm-reset').addEventListener('click', () => { fente = null; recommencer('mm', 'Coffre remis à zéro.'); });
@@ -696,19 +759,23 @@
     return null;
   }
   const direVb = (...x) => { dit.textContent = ''; dit.append(...x.flat(Infinity).filter(Boolean)); };
+  const nommer = d => (d.card !== undefined ? 'Carte ' + place(d.card) : (d.k === 'rows' ? 'Ligne ' : 'Colonne ') + (d.idx + 1) + (d.j === 0 ? ', total de points' : ', nombre de Voltorbe'));
+  function trancher(d, v) { if (d.card !== undefined) S.vb.known[d.card] = v; else S.vb[d.k][d.idx][d.j] = v; S.vb.doubts = S.vb.doubts.filter(x => x !== d); remplirIndices(); change('vb'); }
   function questions() {
-    const ds = S.vb.doubts; ds.forEach(d => { if (d.card !== undefined) tuiles[d.card].classList.add('doute'); });
+    const ds = S.vb.doubts, d0 = ds.find(d => d.options && d.options.length); ds.forEach(d => { if (d.card !== undefined) tuiles[d.card].classList.add('doute'); });
     direVb(el('h2', { text: ds.length > 1 ? 'Vérifie ces ' + ds.length + ' nombres' : 'Vérifie ce nombre' }), el('p', { class: 'doux', text: 'La capture laisse un doute. Regarde le jeu et touche la bonne valeur, ou corrige la case entourée.' }), el('div', { class: 'questions' }, ds.map(d => {
-      const nom = d.card !== undefined ? 'Carte ' + place(d.card) : (d.k === 'rows' ? 'Ligne ' : 'Colonne ') + (d.idx + 1) + (d.j === 0 ? ', total de points' : ', nombre de Voltorbe');
-      return el('div', { class: 'trouve', style: 'margin: 0' }, el('span', { text: nom }), d.options && d.options.length ? d.options.map(v => el('button', { type: 'button', onclick: () => { if (d.card !== undefined) S.vb.known[d.card] = v; else S.vb[d.k][d.idx][d.j] = v; S.vb.doubts = S.vb.doubts.filter(x => x !== d); remplirIndices(); change('vb'); } }, d.card !== undefined && v === 0 ? 'cachée' : String(v))) : el('p', { class: 'doux', text: 'Illisible : recopie-le dans la case entourée.' })); })));
+      return el('div', { class: 'trouve', style: 'margin: 0' }, el('span', { text: nommer(d) }), d.options && d.options.length ? d.options.map(v => el('button', { type: 'button', onclick: () => trancher(d, v) }, d.card !== undefined && v === 0 ? 'cachée' : String(v))) : el('p', { class: 'doux', text: 'Illisible : recopie-le dans la case entourée.' })); })));
+    if (d0) coup('vb', { petit: nommer(d0), grand: 'Que vois-tu dans le jeu ?', large: true, gestes: [el('div', { class: 'trouve' }, d0.options.map(v => el('button', { type: 'button', onclick: () => trancher(d0, v) }, d0.card !== undefined && v === 0 ? 'cachée' : String(v))))] });
   }
   dessiner.vb = function () {
     ruban('vb'); dessinerDepot('voltorbe');
     $('#vb-mode-safe').setAttribute('aria-pressed', String(mode === 'sur')); $('#vb-mode-best').setAttribute('aria-pressed', String(mode === 'best'));
-    clearTimeout(minuteurVb); plateauNu(); possibles = null; const err = erreurIndices();
-    if ((S.vb.doubts || []).length) { questions(); return; }
+    clearTimeout(minuteurVb); plateauNu(); possibles = null; const err = erreurIndices(), attention = !!(S.vb.doubts || []).length || !!(err && err.msg);
+    $('#v-voltorbe .plan-vb').classList.toggle('attention', attention);
+    if ((S.vb.doubts || []).length) { coup('vb', null); questions(); return; }
     if (err) {
-      if (err.manque) direVb(el('h2', { text: err.manque === 20 ? 'Donne-moi les indices' : 'Encore ' + plural(err.manque, 'nombre', 'nombres') }), el('p', { class: 'doux', text: err.manque === 20 ? 'Colle une capture en haut de la page. Sinon, recopie au bout de chaque ligne et de chaque colonne le total de points, puis le nombre de Voltorbe.' : 'Les cases à remplir sont entourées en jaune. Mets 0 quand il n’y a aucun Voltorbe.' }), err.manque === 20 ? el('p', { style: 'margin-top: 16px' }, el('button', { class: 'bouton creux', type: 'button', 'data-exemple': 'vb' }, 'Voir un exemple')) : null);
+      coup('vb', null);
+      if (err.manque) direVb(el('h2', { text: err.manque === 20 ? 'Donne-moi les indices' : 'Encore ' + plural(err.manque, 'nombre', 'nombres') }), el('p', { class: 'doux', text: err.manque === 20 ? COLLE() + ' une capture en haut de la page. Sinon, recopie au bout de chaque ligne et de chaque colonne le total de points, puis le nombre de Voltorbe.' : 'Les cases à remplir sont entourées en jaune. Mets 0 quand il n’y a aucun Voltorbe.' }), err.manque === 20 ? el('p', { style: 'margin-top: 16px' }, el('button', { class: 'bouton creux', type: 'button', 'data-exemple': 'vb' }, 'Voir un exemple')) : null);
       else direVb(alerte('Ces indices se contredisent', err.msg));
       return;
     }
@@ -716,9 +783,10 @@
   };
   function calculerVb() {
     const jeton = ++jetonVb, s = S.vb, known = s.known.slice();
-    if (s.perdu != null) { tuile(s.perdu, 'piege', 'V', '', 0, 'Voltorbe'); direVb(el('h2', { text: 'Voltorbe, la grille est finie' }), el('p', { class: 'doux', text: 'Ça arrive même avec le bon coup. Passe à la grille suivante.' }), el('div', { class: 'actions' }, el('button', { class: 'bouton', type: 'button', onclick: () => recommencer('vb', 'Nouvelle grille.') }, 'Nouvelle grille'), el('button', { class: 'lien', type: 'button', onclick: () => { s.perdu = null; change('vb'); } }, 'Je me suis trompé'))); return; }
+    const nouvelle = () => recommencer('vb', 'Nouvelle grille.'), capturer = () => geste('Nouvelle capture', () => choisir('voltorbe'));
+    if (s.perdu != null) { tuile(s.perdu, 'piege', 'V', '', 0, 'Voltorbe'); coup('vb', { petit: 'Voltorbe', grand: 'La grille est finie', gestes: [geste('Nouvelle grille', nouvelle)] }); direVb(el('h2', { text: 'Voltorbe, la grille est finie' }), el('p', { class: 'doux', text: 'Ça arrive même avec le bon coup. Passe à la grille suivante.' }), el('div', { class: 'actions' }, el('button', { class: 'bouton en-barre', type: 'button', onclick: nouvelle }, 'Nouvelle grille'), el('button', { class: 'lien', type: 'button', onclick: () => { s.perdu = null; change('vb'); } }, 'Je me suis trompé'))); return; }
     const { sols, overflow } = V.enumerate(s.rows, s.cols, known, 250000);
-    if (!sols.length) { direVb(alerte('Aucune grille ne correspond', 'Vérifie les indices et les chiffres des cartes retournées.')); return; }
+    if (!sols.length) { coup('vb', null); $('#v-voltorbe .plan-vb').classList.add('attention'); direVb(alerte('Aucune grille ne correspond', 'Vérifie les indices et les chiffres des cartes retournées.')); return; }
     const { cells, finished } = V.analyse(sols, known), n = sols.length, surs = [];
     possibles = cells.map(c => new Set([1, 2, 3].filter(v => c.cnt[v] > 0)));
     for (let i = 0; i < 25; i++) {
@@ -730,27 +798,30 @@
       else tuile(i, '', pct(c.risk), 'gain ' + pct(c.gain), c.risk, 'risque ' + pct(c.risk) + ', 2 ou 3 à ' + pct(c.gain));
     }
     const grilles = (overflow ? 'Plus de 250 000 grilles possibles' : plural(n, 'grille possible', 'grilles possibles')) + '.';
-    if (finished) { direVb(el('h2', { text: 'Grille finie' }), el('p', { class: 'doux', text: 'Tous les 2 et les 3 sont retournés. Passe à la suivante.' }), el('div', { class: 'actions' }, el('button', { class: 'bouton', type: 'button', onclick: () => recommencer('vb', 'Nouvelle grille.') }, 'Nouvelle grille'))); return; }
+    if (finished) { coup('vb', { petit: 'Tous les 2 et les 3 sont là', grand: 'Grille finie', gestes: [geste('Nouvelle grille', nouvelle)] }); direVb(el('h2', { text: 'Grille finie' }), el('p', { class: 'doux', text: 'Tous les 2 et les 3 sont retournés. Passe à la suivante.' }), el('div', { class: 'actions en-barre' }, el('button', { class: 'bouton', type: 'button', onclick: nouvelle }, 'Nouvelle grille'))); return; }
     if (surs.length) {
-      const nets = surs.filter(i => cells[i].cnt[2] === n || cells[i].cnt[3] === n);
-      direVb(el('h2', { text: surs.length > 1 ? 'Retourne les ' + surs.length + ' cartes qui brillent' : 'Retourne la carte qui brille' }), el('p', { text: surs.length > 1 ? 'Aucune ne peut être un Voltorbe.' : 'Elle ne peut pas être un Voltorbe.' }), el('p', { class: 'doux', text: (surs.length > 1 ? 'Colle ensuite une nouvelle capture, ou touche-les ici pour recopier leur chiffre. ' : 'Colle ensuite une nouvelle capture, ou touche-la ici pour recopier son chiffre. ') + grilles }),
-        nets.length ? el('div', { class: 'actions' }, el('button', { class: 'bouton', type: 'button', onclick: () => { nets.forEach(i => { s.known[i] = cells[i].cnt[2] === n ? 2 : 3; }); change('vb'); } }, nets.length === surs.length ? (surs.length > 1 ? 'Je les ai retournées' : 'Je l’ai retournée') : 'J’ai retourné ' + (nets.length > 1 ? 'les ' + nets.length + ' dont le chiffre est connu' : 'celle dont le chiffre est connu'))) : null); return;
+      const nets = surs.filter(i => cells[i].cnt[2] === n || cells[i].cnt[3] === n), retournees = () => { nets.forEach(i => { s.known[i] = cells[i].cnt[2] === n ? 2 : 3; }); change('vb'); }, tout = nets.length === surs.length;
+      coup('vb', { petit: 'Aucun risque', grand: surs.length > 1 ? 'Retourne les ' + surs.length + ' cartes qui brillent' : 'Retourne la carte qui brille', seul: !tout, gestes: [tout ? geste('C’est fait', retournees) : capturer()] });
+      direVb(el('h2', { text: surs.length > 1 ? 'Retourne les ' + surs.length + ' cartes qui brillent' : 'Retourne la carte qui brille' }), el('p', { text: surs.length > 1 ? 'Aucune ne peut être un Voltorbe.' : 'Elle ne peut pas être un Voltorbe.' }), el('p', { class: 'doux', text: COLLE() + ' ensuite une nouvelle capture, ou touche-' + (surs.length > 1 ? 'les ici pour recopier leur chiffre. ' : 'la ici pour recopier son chiffre. ') + grilles }),
+        nets.length ? el('div', { class: 'actions' + (tout ? ' en-barre' : '') }, el('button', { class: 'bouton', type: 'button', onclick: retournees }, tout ? (surs.length > 1 ? 'Je les ai retournées' : 'Je l’ai retournée') : 'J’ai retourné ' + (nets.length > 1 ? 'les ' + nets.length + ' dont le chiffre est connu' : 'celle dont le chiffre est connu'))) : null); return;
     }
     const meilleur = accepte => { let b = -1; for (let i = 0; i < 25; i++) { if (known[i]) continue; const c = cells[i]; if (!accepte(c)) continue; if (b < 0 || c.risk < cells[b].risk - 1e-9 || (Math.abs(c.risk - cells[b].risk) < 1e-9 && c.gain > cells[b].gain)) b = i; } return b; };
     if (mode === 'sur') { const i = meilleur(c => c.risk !== 1 && c.cnt[1] !== n); if (i >= 0) { conseiller(i, cells[i], null, grilles, false, true); return; } }
-    const h = meilleur(c => c.gain !== 0 && c.risk !== 1); if (h < 0) return;
+    const h = meilleur(c => c.gain !== 0 && c.risk !== 1); if (h < 0) { coup('vb', null); return; }
     conseiller(h, cells[h], null, grilles, n <= 150);
     if (n <= 150) setTimeout(() => { if (jeton !== jetonVb) return; try { const b = V.bestMove(sols, known, 300000); if (jeton !== jetonVb || b.c < 0) return; conseiller(b.c, cells[b.c], b.p, grilles, false); } catch (e) { if (jeton === jetonVb) conseiller(h, cells[h], null, grilles, false); } }, 30);
   }
   function conseiller(i, c, finir, grilles, calcule, sur) {
     tuiles.forEach(t => { if (t.classList.contains('brille')) { t.classList.remove('brille'); const e = $('.eclat', t); if (e) e.remove(); } });
     tuiles[i].classList.remove('rien'); tuiles[i].classList.add('brille'); tuiles[i].prepend(eclat());
+    const trouve = cls => el('div', { class: 'trouve' + cls }, el('span', { text: 'Tu as trouvé :' }), [1, 2, 3].map(v => el('button', { type: 'button', onclick: () => reveler(i, v) }, String(v))), el('button', { class: 'mal', type: 'button', onclick: () => { S.vb.perdu = i; change('vb'); } }, 'Voltorbe'));
+    coup('vb', { petit: 'Risque ' + pct(c.risk) + (c.gain ? ', gain ' + pct(c.gain) : ', sans gain'), grand: 'Retourne la carte qui brille', large: true, gestes: [trouve('')] });
     direVb(el('h2', { text: 'Retourne la carte qui brille' }), el('p', { text: place(i)[0].toUpperCase() + place(i).slice(1) + (sur ? ', la moins risquée.' : '.') }),
       el('div', { class: 'risque' }, el('span', { text: 'Risque ' + pct(c.risk) }), el('i', { style: '--v: ' + pct(c.risk).replace(' ', '') })),
       el('p', { class: 'doux', text: 'Chances d’un 2 ou d’un 3 : ' + pct(c.gain) + '. ' + (finir != null ? 'Chances de finir la grille en jouant au mieux : ' + pct(finir) + '. ' : '') + grilles + (calcule ? ' Je cherche le meilleur coup…' : '') }),
       sur && c.gain === 0 ? el('p', { class: 'doux', text: 'Elle ne rapporte rien, mais elle donne des indices pour la suite.' }) : null,
       c.risk > .3 ? el('p', { class: 'alerte', style: 'margin-top: 12px', text: 'Coup risqué. Si tu tiens à tes jetons, « S’arrêter là » peut être plus sage.' }) : null,
-      el('div', { class: 'trouve' }, el('span', { text: 'Tu as trouvé :' }), [1, 2, 3].map(v => el('button', { type: 'button', onclick: () => reveler(i, v) }, String(v))), el('button', { class: 'mal', type: 'button', onclick: () => { S.vb.perdu = i; change('vb'); } }, 'Voltorbe')));
+      trouve(' en-barre'));
   }
   $('#vb-reset').addEventListener('click', () => recommencer('vb', 'Grille effacée.'));
   $('#vb-clear').addEventListener('click', () => { const avant = S.vb.known.slice(); S.vb.known = new Array(25).fill(0); S.vb.perdu = null; S.vb.doubts = (S.vb.doubts || []).filter(d => d.card === undefined); change('vb'); avis('Cartes cachées.', 'Annuler', () => { S.vb.known = avant; change('vb'); }); });
@@ -758,9 +829,47 @@
   $('#vb-mode-safe').addEventListener('click', () => choisirMode('sur')); $('#vb-mode-best').addEventListener('click', () => choisirMode('best'));
 
   // =====================================================================
+  // L'appli : installation, captures partagées depuis le téléphone, copie hors ligne (sw.js)
+  // =====================================================================
+  const chezLui = /^(benbel23\.github\.io|localhost|127\.0\.0\.1)$/.test(location.hostname) && window.top === window, avecFil = chezLui && 'serviceWorker' in navigator;
+  const memo = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) { /* tant pis */ } return null; };
+  const installee = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+  let invite = null;
+  window.addEventListener('beforeinstallprompt', e => { if (!/Android/.test(navigator.userAgent)) return; e.preventDefault(); invite = e; dessinerAppli(); });
+  window.addEventListener('appinstalled', () => { invite = null; dessinerAppli(true); });
+  function dessinerAppli(faite) {
+    // Seuls Chrome et ses cousins savent envoyer une capture à un site installé
+    const b = $('#installer'), la = faite || installee(), android = /Android/.test(navigator.userAgent), partage = android && 'onbeforeinstallprompt' in window;
+    b.textContent = ''; b.hidden = !chezLui || !(android || iphone) || (la && (!partage || !!memo('coup-de-pouce-partage-vu'))); if (b.hidden) return;
+    const chemin = !partage ? null : el('div', { class: 'chemin', 'aria-hidden': 'true' }, svg('i-capture'), el('i'), svg('i-partager'), el('i'), svg('i-logo'));
+    const compris = () => { memo('coup-de-pouce-partage-vu', '1'); dessinerAppli(faite); };
+    b.append(el('div', { class: 'appli' }, chemin, la ? [el('h2', { text: 'Partage ta capture directement' }), el('p', { text: 'Dans le jeu, fais ta capture d’écran, touche Partager, puis Coup de pouce. La réponse s’affiche toute seule.' }), el('div', { class: 'gestes' }, el('button', { class: 'lien', type: 'button', onclick: compris }, 'J’ai compris'))]
+      : iphone ? [el('h2', { text: 'Garde-le sur ton écran d’accueil' }), el('p', { text: 'Touche Partager dans la barre du navigateur, puis « Sur l’écran d’accueil ». Ensuite, dans le jeu : capture d’écran, Copier, et Coller ici.' })]
+        : [el('h2', { text: 'Installe-le, c’est plus rapide' }), el('p', { text: partage ? 'Dans le jeu, tu feras ta capture d’écran, tu toucheras Partager puis Coup de pouce, et la réponse s’affichera toute seule.' : 'Il s’ouvrira comme une appli, même sans réseau. Avec Chrome, tu pourras aussi lui partager tes captures directement.' }),
+          invite ? el('div', { class: 'gestes' }, el('button', { class: 'bouton', type: 'button', onclick: async () => { const i = invite; invite = null; i.prompt(); const c = await i.userChoice.catch(() => null); if (!c || c.outcome !== 'accepted') dessinerAppli(); } }, 'Installer'))
+            : el('p', { text: 'Ouvre le menu du navigateur, puis « Installer l’application » ou « Ajouter à l’écran d’accueil ».' })]));
+  }
+  // La capture partagée attend dans le cache : on la lit, puis on nettoie l'adresse
+  async function lirePartage() {
+    if (!new URLSearchParams(location.search).has('partage')) return; history.replaceState(null, '', location.pathname + location.hash);
+    let image = null; try { const c = await caches.open('coup-de-pouce-partage'), r = await c.match('capture'); if (r) { image = await r.blob(); await c.delete('capture'); } } catch (e) { /* rien à lire */ }
+    if (!image || !image.size) { avis('La capture partagée n’est pas arrivée. Choisis-la dans ta galerie.'); return; }
+    memo('coup-de-pouce-partage-vu', '1'); dessinerAppli(); recevoir(image, 'accueil');
+  }
+  // Une copie du site reste sur l'appareil : ouverture rapide, même sans réseau
+  async function garderCopie() {
+    try {
+      await navigator.serviceWorker.register('sw.js'); const fil = (await navigator.serviceWorker.ready).active; if (!fil || (navigator.connection && navigator.connection.saveData)) return;
+      const ici = $$('script[src^="assets/"], link[href^="assets/"], link[rel="manifest"]').map(x => x.getAttribute('src') || x.getAttribute('href')), autres = ['lecteur', 'lecture', 'ocrad', 'decalque'].map(f => 'assets/' + f + '.js' + VERSION), polices = ['tilt-warp', 'instrument-sans', 'geist'].map(f => 'assets/fonts/' + f + '.woff2');
+      fil.postMessage({ version: VERSION.replace(/\W+/g, '-'), garder: [...new Set(['./', ...ici, ...autres, ...polices].map(u => new URL(u, document.baseURI).href))] });
+    } catch (e) { /* le site marche aussi sans */ }
+  }
+  if (avecFil) window.addEventListener('load', () => setTimeout(garderCopie, 1200));
+
+  // =====================================================================
   // Démarrage
   // =====================================================================
   window.Site = { $, $$, el, svg, eclat, nombre, plural, avis, alerte, aller, ouvrirLoupe, imageCarte, calme, D, H, caseColle, suspects, pixels, lireCapture, EXEMPLES };
   ['cd', 'cx', 'cl', 'vb'].forEach(remplirChamps);
-  afficher(lireHash());
+  afficher(lireHash()); dessinerAppli(); lirePartage();
 })();
