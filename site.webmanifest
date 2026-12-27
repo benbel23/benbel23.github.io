@@ -1,0 +1,16 @@
+{
+  "name": "Coup de pouce HoloPocket",
+  "short_name": "Coup de pouce",
+  "description": "L’aide pour les mini-jeux d’HoloPocket : colle ta capture, joue ce qui brille.",
+  "lang": "fr",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#120B1F",
+  "theme_color": "#120B1F",
+  "icons": [
+    { "src": "assets/img/icone-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "assets/img/icone-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "assets/img/icone-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}
