@@ -409,12 +409,29 @@
 
   let jetonCd = 0;
   const PREMIERES = [['swsh8/120', 99], ['swsh6/64', 113], ['swsh3/37', 117]].map(([k, e]) => ({ card: H.cardIndex(k), exp: e })).filter(b => b.card != null);
+  // Ce qu'il faut taper dans la recherche du jeu : le Pokémon et l'année (« Deoxys 2021 »), pour ne voir que quelques cartes
+  const aTaper = i => { const c = D.cards[i], nom = c[3] && D.species[c[3] - 1] ? H.spName(c[3]) : c[0]; return nom.replace(/[♀♂]/g, '').trim() + ' ' + D.sets[c[1]][2].slice(0, 4); };
+  async function copier(texte) {
+    try { await navigator.clipboard.writeText(texte); return true; } catch (e) { /* refusé : on essaie l'ancienne méthode */ }
+    const t = el('textarea', { readonly: true, 'aria-hidden': 'true', style: 'position: fixed; top: 0; left: 0; opacity: 0' }); t.value = texte; document.body.append(t); t.select();
+    let ok = false; try { ok = document.execCommand('copy'); } catch (e) { ok = false; } t.remove(); return ok;
+  }
+  function boutonCopier(i) {
+    const texte = aTaper(i), nom = 'Copier « ' + texte + ' »', b = el('button', { class: 'bouton', id: 'cd-copier', type: 'button' }, svg('i-copier'), el('span', { text: nom })); let retour = 0;
+    b.addEventListener('click', async () => {
+      const ok = await copier(texte); b.focus({ preventScroll: true });
+      if (!ok) { avis('La copie est bloquée ici. Tape « ' + texte + ' » dans le jeu.'); return; }
+      avis('« ' + texte + ' » est copié. Colle-le dans la recherche du jeu, puis prends ' + H.cardSet(i)[1] + ', n° ' + D.cards[i][2] + '.');
+      b.replaceChildren(svg('i-coche'), el('span', { text: 'Copié' })); clearTimeout(retour); retour = setTimeout(() => b.replaceChildren(svg('i-copier'), el('span', { text: nom })), 2600);
+    });
+    return b;
+  }
   function vedette(b, titre, note, bouton) {
     const i = b.card, c = D.cards[i];
     return [el('h2', { text: titre }), el('div', { class: 'vedette' },
       el('div', { class: 'halo brille vif incline', 'data-incline': '12' }, eclat(), carte(i, 'high', true)),
       el('div', {}, el('h3', { text: c[0] }), el('dl', {}, [['Extension', extension(i)], ['Numéro', c[2]], ['PV', c[6] || '?'], ['Rareté', D.rarities[c[7]]]].map(([k, v]) => el('div', {}, el('dt', { text: k }), el('dd', { text: v })))),
-        note ? el('p', { class: 'doux petit', style: 'margin-bottom: 14px', text: note }) : null, bouton))];
+        note ? el('p', { class: 'doux petit', style: 'margin-bottom: 14px', text: note }) : null, el('div', { class: 'gestes' }, boutonCopier(i), bouton)))];
   }
   dessiner.cd = function () {
     ruban('cd'); dessinerDepot('cartodle');
@@ -447,7 +464,7 @@
     const montrer = bons => {
       sortie.textContent = '';
       const [b, ...autres] = bons;
-      sortie.append(...vedette(b, hist.length ? 'Joue cette carte' : 'Commence par cette carte', 'Après elle, il en resterait environ\u00a0' + nombre(Math.max(1, Math.round(b.exp))) + '.', el('button', { class: 'bouton', type: 'button', onclick: () => jouerCarte(b.card) }, 'Je l’ai jouée')));
+      sortie.append(...vedette(b, hist.length ? 'Joue cette carte' : 'Commence par cette carte', 'Après elle, il en resterait environ\u00a0' + nombre(Math.max(1, Math.round(b.exp))) + '.', el('button', { class: 'bouton creux', type: 'button', onclick: () => jouerCarte(b.card) }, 'Je l’ai jouée')));
       if (autres.length) sortie.append(el('h3', { class: 'sous-titre', text: 'Ou une de celles-ci' }), el('div', { class: 'autres' }, autres.map(x => el('button', { class: 'autre', type: 'button', onclick: () => jouerCarte(x.card), 'aria-label': 'J’ai joué ' + D.cards[x.card][0] },
         carte(x.card), el('span', {}, el('strong', { style: 'color: var(--encre)', text: D.cards[x.card][0] }), H.cardSet(x.card)[1] + ', n° ' + D.cards[x.card][2])))));
     };

@@ -238,6 +238,8 @@ kbd { display: inline-block; font: 600 14px/1.35 var(--corps); border: 1.5px sol
 .vedette dt { color: var(--doux); }
 .vedette dd { margin: 0; font-weight: 600; }
 .vedette .bouton { width: 100%; }
+.gestes { display: grid; gap: 10px; }
+.bouton svg { flex: none; width: 21px; height: 21px; }
 .autres { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 12px; }
 .autre { display: grid; grid-template-columns: 58px minmax(0, 1fr); gap: 12px; align-items: center; width: 100%; padding: 8px; border: 0; border-radius: 13px; background: var(--creux); text-align: left; line-height: 1.25; }
 .autre:hover { background: var(--trait); }

@@ -8,6 +8,23 @@
   let moteur = null, noms = null, especes = null;
   const ocrad = () => moteur || (moteur = root.__ocradFactory()), net = s => root.Helper.norm(s).replace(/ /g, '');
 
+  // Cases claires sur une page sombre : on blanchit le fond qui touche les bords, sinon il se mélange aux lettres
+  function sansFondSombre(im) {
+    const w = im.w, h = im.h, d = im.d, N = w * h, sombre = p => .299 * d[p * 4] + .587 * d[p * 4 + 1] + .114 * d[p * 4 + 2] < 90;
+    const vu = new Uint8Array(N), pile = []; let bord = 0, noirs = 0;
+    const voir = p => { bord++; if (sombre(p)) { noirs++; if (!vu[p]) { vu[p] = 1; pile.push(p); } } };
+    for (let x = 0; x < w; x++) { voir(x); voir(N - 1 - x); }
+    for (let y = 0; y < h; y++) { voir(y * w); voir(y * w + w - 1); }
+    if (noirs < bord * .6) return null;
+    while (pile.length) {
+      const p = pile.pop(), x = p % w;
+      if (x > 0 && !vu[p - 1] && sombre(p - 1)) { vu[p - 1] = 1; pile.push(p - 1); } if (x < w - 1 && !vu[p + 1] && sombre(p + 1)) { vu[p + 1] = 1; pile.push(p + 1); }
+      if (p >= w && !vu[p - w] && sombre(p - w)) { vu[p - w] = 1; pile.push(p - w); } if (p < N - w && !vu[p + w] && sombre(p + w)) { vu[p + w] = 1; pile.push(p + w); }
+    }
+    const e = new Uint8ClampedArray(d); for (let p = 0; p < N; p++) if (vu[p]) e[p * 4] = e[p * 4 + 1] = e[p * 4 + 2] = 255;
+    return { w, h, d: e };
+  }
+
   // Chaque lecteur rend { sur: 0 à 1, ... } : à quel point on reconnaît ce jeu, et ce qui a été lu
   const LECTEURS = {
     cartodle(im) {
@@ -33,14 +50,16 @@
     },
     connexions(im) {
       if (!noms) noms = root.DATA.species.map((s, i) => ({ id: i + 1, n: net(s[0]) }));
-      const lus = root.LocalOcr.readNames(ocrad(), im.reduite, noms, 16);
-      // un nom lu de travers (écart proche de 0,3) ne compte presque pas : un texte quelconque en « contient » toujours quelques-uns
-      return { sur: lus.reduce((n, x) => n + (x ? Math.max(0, 1 - x.score / .3) : 0), 0) / 16, noms: lus };
+      const compter = l => l.filter(x => x && x.score <= .2).length;
+      let lus = root.LocalOcr.readNames(ocrad(), im.reduite, noms, 16), nets = compter(lus);
+      if (nets < 12) { const clair = sansFondSombre(im.reduite), l = clair && root.LocalOcr.readNames(ocrad(), clair, noms, 16); if (l && compter(l) > nets) { lus = l; nets = compter(l); } }
+      // Un texte quelconque « contient » toujours quelques noms lus de travers (écart proche de 0,3) : ce sont les noms bien lus qui font reconnaître le jeu
+      return { sur: nets < 5 ? lus.filter(Boolean).length / 100 : .35 + .65 * nets / 16, noms: lus };
     }
   };
-  // Du plus rapide et du plus sûr au plus lent. Au-dessus de « net », c'est ce jeu ; sous « mini », ce n'est pas lui.
+  // Du plus rapide et du plus sûr au plus lent. Au-dessus de NET, c'est ce jeu. Sur la page d'un jeu, une capture difficile est acceptée dès MINI : mieux vaut corriger que tout retaper.
   const ORDRE = ['cartodle', 'voltorbe', 'classeur', 'connexions'];
-  const NET = { cartodle: .5, voltorbe: .55, classeur: .75, connexions: .5 }, MINI = { cartodle: .5, voltorbe: .3, classeur: .3, connexions: .3 };
+  const NET = { cartodle: .5, voltorbe: .55, classeur: .75, connexions: .5 }, MINI = { cartodle: .5, voltorbe: .01, classeur: .2, connexions: .08 };
   function deviner(im, sauf) {
     let mieux = { sur: 0 };
     for (const j of ORDRE) {
