@@ -249,7 +249,10 @@
       if (C) {   // d'abord par décalque, avec la police du jeu ; à défaut, lettre par lettre
         let vue = im.reduite, places = O.readVoisins(null, vue, especes, true);
         // la police se compare à taille d'écran d'ordinateur, des cartes d'environ 112 points de large ; le nom imprimé sur l'image, lui, se lit au plus fin
-        const larges = places.filter(x => x.geo).map(x => x.geo.w).sort((a, b) => a - b), large = larges[larges.length >> 1]; if (large > 145) { const p = reduire(im.entiere, 112 / large * im.reduite.w / im.entiere.w), l = O.readVoisins(null, p, especes, true); if (l.length >= places.length) { vue = p; places = l; } }
+        const milieu = l => l.sort((a, b) => a - b)[l.length >> 1], large = milieu(places.filter(x => x.geo).map(x => x.geo.w));
+        // (un peu moins quand le texte est gros par rapport à la carte, pour garder des lettres d'une douzaine de points)
+        const lettres = large > 145 ? milieu(places.filter(x => x.geo && x.geo.bandes.length).map(x => { const b = x.geo.bandes[x.geo.bandes.length - 1]; return b.y1 - b.y0 + 1; })) / .95 * 112 / large : 0;
+        if (large > 145) { const p = reduire(im.entiere, (lettres > 12.5 ? Math.max(82, 112 * 11.5 / lettres) : 112) / large * im.reduite.w / im.entiere.w), l = O.readVoisins(null, p, especes, true); if (l.length >= places.length) { vue = p; places = l; } }
         const f = im.entiere.w / vue.w, lus = new Map(), nomLu = (c, s) => { if (!lus.has(c)) lus.set(c, nomsImprimes(im.entiere, { x0: c.x0 * f, y0: c.y0 * f, w: c.w * f }, Math.max(1, 5 / f))); return Math.min(1, ...lus.get(c).map(t => O.dist(t, s.n) / Math.max(t.length, s.n.length))); };
         const r = C.lireVoisins(vue, places, especes, nomLu), l = r ? r.res : [], n = l.filter(x => x.id).length;
         if (n > 5) {

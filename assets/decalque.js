@@ -116,6 +116,7 @@
     }); });
     const h0 = mediane(cartes.map(k => k.places[0].h)); cartes.forEach(k => { k.places = k.places.filter(p => p.h > h0 * .6 && p.h < h0 * 1.7); });
     const temoins = cartes.filter(k => k.places.length).sort((a, b) => Math.abs(a.places[0].h - h0) - Math.abs(b.places[0].h - h0)).slice(0, 5); if (temoins.length < 3) return null;
+    const debut = performance.now(), tard = ms => performance.now() - debut > ms;      // une image qui résiste ne doit pas faire attendre : l'ancienne lecture prend le relais
     let mot = 'lignée'; const texte = R => mot + ' ' + R.nom, moyenne = l => l.reduce((a, c) => a + Math.min(1, c.r), 0) / l.length;
     const chercher = (k, s, w) => { const D = dessiner(mot, w), a = k.c.x0 - 1, b = k.milieu - largeur(mot + ' M', s, w) / 2 + 2; let m = null;
       for (const p of k.places) { const c = caler(p.A, D, s, (a + b) / 2, p.bas - .21 * s, (b - a) / 2, 3, 1, .25, true); if (!m || c.r < m.r) m = Object.assign(c, { A: p.A }); if (m.r < .3) break; } return m; };
@@ -162,7 +163,7 @@
       const suspects = cartes.filter(k => !(k.lignees[0] && k.lignees[0].r < usuel * 1.8 + .03)); if (suspects.length > 4) return 1;   // plus de quatre cartes ratées : ce n'est pas la bonne taille
       suspects.forEach(k => {
         const ys = decalages.concat(k.places.map(p => p.bas - .21 * m.s - k.sommet)).sort((a, b) => a - b).filter((y, i, t) => !i || y - t[i - 1] > 1.2).slice(0, 5), l = k.lignees.slice();
-        for (const dy of ys) { const y = k.sommet + dy, A = blanc(k, y - .95 * m.s - 2, y + .32 * m.s + 2); for (const R of racines) l.push(Object.assign(caler(A, dessiner(texte(R), m.w), m.s, k.milieu - largeur(texte(R), m.s, m.w) / 2, y, 3, 2, 1, 1), { R, A })); }
+        for (const dy of ys) { if (tard(11000)) break; const y = k.sommet + dy, A = blanc(k, y - .95 * m.s - 2, y + .32 * m.s + 2); for (const R of racines) l.push(Object.assign(caler(A, dessiner(texte(R), m.w), m.s, k.milieu - largeur(texte(R), m.s, m.w) / 2, y, 3, 2, 1, 1), { R, A })); }
         l.sort((a, b) => a.r - b.r); const vus = new Set(); k.lignees = reprendre(l.filter(c => !vus.has(c.R) && vus.add(c.R)).slice(0, 12));
       });
       return mediane(cartes.filter(k => k.lignees[1]).map(k => k.lignees[0].e / k.lignees[1].e).concat(1));
@@ -172,8 +173,8 @@
       const departs = [], partir = f => { const s = h0 / .95 * f, w = '600' + espace, l = temoins.map(k => chercher(k, s, w)); departs.push({ f, s, w, l, r: moyenne(l) }); departs.sort((a, b) => a.r - b.r); return departs[0].r; };
       if (partir(1) > .95) return null; [.93, 1.07, .87, 1.14].forEach(partir);
       for (let f = 1.21; f < 1.6 && departs[0].f > f - .1; f += .07) partir(f);   // sur un texte minuscule, le haut et le bas des lettres sont trop pâles pour être vus : il est plus grand qu'il n'en a l'air
-      for (const d of departs.slice(0, espace ? 2 : 3)) { const rapport = essai(d); if (rapport < (garde ? garde.rapport : 1)) garde = { rapport, m, mot, l: cartes.map(k => k.lignees) }; if (rapport < .6) break; }
-      if ((garde && garde.rapport < .6) || approche > .22) break;
+      for (const d of departs.slice(0, espace ? 2 : 3)) { if (garde && tard(7000)) break; const rapport = essai(d); if (rapport < (garde ? garde.rapport : 1)) garde = { rapport, m, mot, l: cartes.map(k => k.lignees) }; if (rapport < .6) break; }
+      if ((garde && garde.rapport < .6) || approche > .22 || tard(7000)) break;
     }
     // La bonne police, à la bonne taille, se reconnaît à son avance : la vraie lignée colle deux fois mieux que la suivante
     if (!garde || garde.rapport > .66) return null;   // le jeu a changé de police, l'image est trop abîmée, ou ce ne sont pas les Voisins
