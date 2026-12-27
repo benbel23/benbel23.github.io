@@ -3,7 +3,8 @@
 (function (root) {
   'use strict';
   const fil = typeof document === 'undefined' && typeof importScripts === 'function';
-  if (fil) { root.window = root; importScripts(...['donnees', 'moteur', 'lecture', 'ocrad'].map(f => f + '.js' + root.location.search)); root.Helper.init(root.DATA); }
+  if (fil) { root.window = root; importScripts(...['donnees', 'moteur', 'lecture', 'ocrad', 'decalque'].map(f => f + '.js' + root.location.search)); root.Helper.init(root.DATA); }
+  const decalque = () => (root.Decalque && root.Decalque.pret() ? root.Decalque : null);
 
   let moteur = null, noms = null, especes = null;
   const ocrad = () => moteur || (moteur = root.__ocradFactory()), net = s => root.Helper.norm(s).replace(/ /g, '');
@@ -43,12 +44,24 @@
     }
     return ocrad()({ width: W, height: HH, data: out });
   }
+  // Les mots lisibles du nom imprimé en haut d'une carte, encre sombre puis encre claire
+  const nomsImprimes = (im, c) => [[90, true], [185, false]].flatMap(([seuil, sombre]) => root.LocalOcr.clean(lireZone(im, c.x0 + Math.round(c.w * .05), Math.max(0, c.y0 + 1), Math.min(im.w, c.x0 + Math.round(c.w * .77)), Math.min(im.h, c.y0 + 1 + Math.round(c.w * .13)), 5, seuil, sombre)).split(/\s+/).map(t => t.replace(/[^a-z0-9&]/g, '')).filter(t => t.length > 2));
   const proches = (t, mini, tiret) => {   // les noms de Pokémon les plus proches d'un texte lu (« Porygon-Z » et « Porygon2 » ne diffèrent que par le tiret)
     const l = []; for (const m of noms) { if (Math.abs(m.n.length - t.length) > 3) continue; const q = root.LocalOcr.dist(t, m.n) / Math.max(t.length, m.n.length) + (tiret === false && m.tiret ? .06 : 0); if (q <= mini) l.push({ id: m.id, q, l: m.n.length }); }
     return l.sort((a, b) => a.q - b.q).slice(0, 4);
   };
   const admis = c => c.q <= (c.l < 4 ? .12 : c.l === 4 ? .22 : .36);
+  let demi = null;
   function lireCase(im, cx, cy, pas) {
+    const l = dechiffrer(im, cx, cy, pas), C = decalque(); if (!C || !l.length || (l[0].q <= .06 && l[0].voix > 1 && !(l[1] && l[1].q - l[0].q < .07))) return l;
+    if (pas > 260) { if (!demi || demi.de !== im) demi = Object.assign(moitie(im), { de: im }); im = demi; cx /= 2; cy /= 2; }
+    if (!C.reglerNoms(im, pas > 260 ? 2 : 1)) return l;
+    // un nom hésitant : le décalque le confirme, ou choisit entre tous ceux qui lui ressemblent
+    const ids = l.slice(0, 4).map(c => c.id); if (l[0].q < .2) noms.forEach(m => { if (m.id !== l[0].id && Math.abs(m.n.length - l[0].l) < 2 && root.LocalOcr.dist(m.n, noms[l[0].id - 1].n) < 2.1) ids.push(m.id); });
+    const c = C.lireNom(im, cx, cy, [...new Set(ids)]); if (!c) return l;
+    return [{ id: c.id, q: .01, l: noms[c.id - 1].n.length, voix: 9 }].concat(l.filter(x => x.id !== c.id).map(x => Object.assign(x, { q: Math.max(x.q, .3) })));
+  }
+  function dechiffrer(im, cx, cy, pas) {
     const bilan = new Map(), dx = .435 * pas; let lu = false;
     for (const dy of [.078 * pas, .1 * pas]) {
       const x0 = Math.max(0, Math.round(cx - dx)), x1 = Math.min(im.w, Math.round(cx + dx)), y0 = Math.max(0, Math.round(cy - dy)), y1 = Math.min(im.h, Math.round(cy + dy)); if (x1 - x0 < 12 || y1 - y0 < 6) return [];
@@ -128,11 +141,12 @@
     return M[n][4];
   }
   function grilleConnexions(im) {
+    if (decalque()) decalque().modeles(null);
     const bandes = chercherBandes(im), lus = lireBandeaux(im, bandes), surs = bandes.filter((b, i) => lus[i].ids), bas = surs[surs.length - 1];
     let g = null, reperes = [];
     // sur un écran très fin les lettres sont trop grandes pour le repérage : on recommence sur l'image réduite de moitié
     for (const k of im.w > 700 ? [1, 2] : [1]) {
-      const l = root.LocalOcr.readNameBoxes(ocrad(), k === 1 ? im : moitie(im), noms, 16).map(t => ({ x: t.x * k, y: t.y * k, score: t.score }));
+      const l = root.LocalOcr.readNameBoxes(ocrad(), k === 1 ? im : moitie(im), noms, 16).map(t => ({ id: t.id, x: t.x * k, y: t.y * k, score: t.score }));
       g = reperer(l, im, bas) || (bas ? reperer(l, im) : null); if (l.length > reperes.length) reperes = l; if (g) break;
     }
     if (!g && bas) {   // il ne reste que quatre cases : on les cherche juste sous le dernier bandeau
@@ -142,6 +156,7 @@
       if (y) g = { xs, pas, ys: [y], haut: pas * .814 };
     }
     if (!g) return null;
+    if (decalque()) decalque().modeles(reperes.filter(t => g.xs.some(x => Math.abs(x - t.x) < g.pas * .1) && g.ys.some(y => Math.abs(y - t.y) < g.pas * .1)), g.pas);
     const lireRang = y => g.xs.map(x => lireCase(im, x, y, g.pas)), bons = r => r.filter(c => c[0] && admis(c[0]) && c[0].q <= .25).length;
     let rangs = g.ys.map(lireRang);
     // la grille est peut-être décalée d'une colonne, si tout un côté avait échappé au repérage
@@ -216,9 +231,24 @@
       return { sur: g.coherent ? 1 : lus / 20 * Math.max(0, 1 - g.doubts.length / 14), grille: g };
     },
     classeur(im) {
-      const D = root.DATA; if (!especes) especes = D.species.map((s, i) => ({ id: i + 1, n: net(s[0]), types: s[2].map(t => D.types[t]), gen: s[1], root: s[5] }));
-      const res = root.LocalOcr.readVoisins(ocrad(), im.reduite, especes).filter(r => r.id);
-      return { sur: res.length > 11 ? .3 : Math.min(1, res.length / 9), res };
+      const D = root.DATA, O = root.LocalOcr, C = decalque(); if (!especes) especes = D.species.map((s, i) => ({ id: i + 1, n: net(s[0]), types: s[2].map(t => D.types[t]), gen: s[1], root: s[5] }));
+      if (C) {   // d'abord par décalque, avec la police du jeu ; à défaut, lettre par lettre
+        let vue = im.reduite, places = O.readVoisins(null, vue, especes, true);
+        const large = places.filter(x => x.geo).map(x => x.geo.w).sort((a, b) => a - b); if (large.length && large[large.length >> 1] > 190) { vue = moitie(vue); places = O.readVoisins(null, vue, especes, true); }   // écran très fin : la moitié des pixels suffit
+        const lus = new Map(), nomLu = (c, s) => { if (!lus.has(c)) lus.set(c, nomsImprimes(vue, c)); return Math.min(1, ...lus.get(c).map(t => O.dist(t, s.n) / Math.max(t.length, s.n.length))); };
+        const r = C.lireVoisins(vue, places, especes, nomLu), l = r ? r.res : [], n = l.filter(x => x.id).length;
+        if (n > 5) {
+          const flous = l.filter(x => (x.id ? !x.sure : n < 9 && !x.geo.deduite));   // pour les cartes hésitantes seulement, on demande aussi son avis à l'ancienne lecture
+          if (flous.length) {
+            const vus = O.readVoisins(ocrad(), vue, especes);
+            flous.forEach(x => { const v = vus.find(v => v.id && v.geo.x0 === x.geo.x0 && v.geo.y0 === x.geo.y0); if (!v) return; if (!x.id) Object.assign(x, v, { sure: false }); else if (v.id === x.id) x.sure = true; else if (v.sure && x.alts.some(a => a.id === v.id)) Object.assign(x, { id: v.id, gen: v.gen, types: v.types, alts: v.alts, nameSure: v.nameSure }); });
+          }
+          return { sur: 1, res: l.filter(x => x.id) };
+        }
+      }
+      const res = O.readVoisins(ocrad(), im.reduite, especes).filter(r => r.id);
+      // sous une vraie carte des Voisins il y a toujours une génération ou une pastille de type ; dans une grille de Connexions, jamais
+      return { sur: res.length > 11 ? .3 : Math.min(1, res.filter(x => x.gen || x.types.length).length / 9), res };
     },
     connexions(im) {
       if (!noms) noms = root.DATA.species.map((s, i) => ({ id: i + 1, n: net(s[0]), tiret: s[0].includes('-') }));
@@ -254,5 +284,5 @@
     return r.sur >= MINI[depuis] ? r : { sur: 0 };
   }
   root.Lecteur = { lire, deviner, LECTEURS, chercherBandes, reperer, lireCase, trancherVoltorbe };
-  if (fil) root.onmessage = e => { const { n, im, depuis } = e.data; let r = null, erreur = null; try { r = lire(im, depuis); } catch (x) { erreur = String(x && x.message || x); } root.postMessage({ n, r, erreur }); };
+  if (fil) root.onmessage = async e => { const { n, im, depuis } = e.data; let r = null, erreur = null; await root.Decalque.preparer(); try { r = lire(im, depuis); } catch (x) { erreur = String(x && x.message || x); } root.postMessage({ n, r, erreur }); };
 })(typeof window !== 'undefined' ? window : self);

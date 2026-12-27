@@ -244,7 +244,7 @@
     }
     return out;
   }
-  function readVoisins(OCRAD, img, species) {
+  function readVoisins(OCRAD, img, species, reperes) {
     const W = img.w, H = img.h, d = img.d;
     const px = (x, y) => { const i = (Math.min(H - 1, Math.max(0, y)) * W + Math.min(W - 1, Math.max(0, x))) * 4; return [d[i], d[i + 1], d[i + 2]]; };
     const crop = (x0, y0, w, h, scale, ink, pad) => {
@@ -293,10 +293,11 @@
       }
       if (cur) bands.push(cur);
       const textBands = bands.filter(b => b.y1 - b.y0 + 1 >= Math.max(3, w * 0.035) && b.y1 - b.y0 + 1 <= w * 0.14);
-      if (!textBands.length) { if (!c.inferred) results.push({ id: null }); continue; }
+      const geo = { x0: c.x0, y0: c.y0, w, h: c.h, top, bottom, bandes: textBands, gen: null, deduite: !!c.inferred };
+      if (!textBands.length) { if (!c.inferred) results.push({ id: null, geo }); continue; }
       const lb = textBands[textBands.length - 1], bh = lb.y1 - lb.y0 + 1;
       const tokens = [];
-      for (const [thr, k] of [[170, 48], [150, 48], [190, 56]]) {
+      for (const [thr, k] of reperes ? [] : [[170, 48], [150, 48], [190, 56]]) {
         const t = OCRAD(crop(c.x0 + 1, lb.y0 - 2, w - 2, bh + 4, Math.min(9, Math.max(3, k / bh)), (r, g, b) => Math.min(r, g, b) > thr, 6));
         t.split(/\s+/).map(clean).filter(x => x.length >= 3 && dist(x, 'lignee') > 2.2).forEach(x => tokens.push(x));
       }
@@ -315,9 +316,9 @@
         for (let y = 0; y < zh; y++) for (let x = 0; x < w; x++) { const q = px(c.x0 + x, zy0 + y); white[y * w + x] = Math.min(q[0], q[1], q[2]) > 205 ? 1 : 0; }
         const gp = comps(white, w, zh).filter(p => p.w > p.h * 1.7 && p.h >= 5 && p.n / (p.w * p.h) > 0.45).sort((a, b) => (b.y0 + b.h) - (a.y0 + a.h))[0];
         if (gp) {
-          const gy0 = zy0 + gp.y0, gh = gp.h;
+          const gy0 = zy0 + gp.y0, gh = gp.h; geo.gen = { x0: c.x0 + gp.x0, y0: gy0, w: gp.w, h: gh };
           // le chiffre : partie droite de la pastille, seul
-          for (const [fx, sc] of [[0.6, 9], [0.55, 7], [0, 6]]) {
+          for (const [fx, sc] of reperes ? [] : [[0.6, 9], [0.55, 7], [0, 6]]) {
             if (gen) break;
             const t = OCRAD(crop(c.x0 + gp.x0 + Math.round(gp.w * fx), gy0 + 1, Math.round(gp.w * (0.97 - fx)), gh - 2, sc, (r, g, b) => (r + g + b) / 3 < 150, 8));
             const m = t.replace(/[oO]/g, '0').replace(/[lI|\]\[]/g, '1').replace(/[sS]/g, '5').replace(/[zZ]/g, '2').replace(/[B]/g, '8').replace(/[G]/g, '6').match(/([1-9])[^0-9]*$/m);
@@ -382,6 +383,7 @@
           types = [...new Set(found.map(f => f.ranked[0]))].slice(0, 2);
         }
       }
+      if (reperes) { results.push({ id: null, geo, types }); continue; }
       // Nom imprimé en haut
       // texte foncé (cartes claires) puis texte clair (cartes Obscurité, Métal… à bandeau sombre)
       const nameAt = ink => OCRAD(crop(c.x0 + Math.round(w * 0.05), c.y0 + 1, Math.round(w * 0.72), Math.round(w * 0.13), 5, ink, 6)).split(/\s+/).map(clean).filter(t => t.length >= 3);
@@ -410,14 +412,14 @@
         scored.push({ m, cost });
         if (!best || cost < best.cost) best = { m, cost, s, nb, r };
       }
-      if (!best) { results.push({ id: null }); continue; }
+      if (!best) { results.push({ id: null, geo }); continue; }
       const sig = s => s.types.slice().sort().join('/') + s.gen;
       const twins = best.r.members.filter(m => sig(m) === sig(best.m)).length;
       const typesAgree = types.length > 0 && types.every(t => best.m.types.includes(t)) && best.m.types.every(t => types.includes(t));
       // autres lectures possibles (signatures différentes), pour rattraper une erreur grâce à la règle du jeu
       const seenSig = new Set([sig(best.m)]), alts = [];
       for (const x of scored.sort((a, b) => a.cost - b.cost)) { const k = sig(x.m); if (seenSig.has(k)) continue; seenSig.add(k); alts.push({ id: x.m.id, delta: x.cost - best.cost }); if (alts.length >= 4) break; }
-      results.push({ alts, id: best.m.id, sure: best.cost <= 2.5 && ((best.s <= 0.35 && (types.length > 0 || gen !== null)) || (typesAgree && gen === best.m.gen)), nameSure: twins === 1 || best.nb <= 0.35, gen, types, lineageScore: best.s });
+      results.push({ geo, alts, id: best.m.id, sure: best.cost <= 2.5 && ((best.s <= 0.35 && (types.length > 0 || gen !== null)) || (typesAgree && gen === best.m.gen)), nameSure: twins === 1 || best.nb <= 0.35, gen, types, lineageScore: best.s });
     }
     return results;
   }

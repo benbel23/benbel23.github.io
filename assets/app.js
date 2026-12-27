@@ -224,8 +224,8 @@
   const chargerScript = src => new Promise((ok, non) => { const s = el('script', { src }); s.onload = ok; s.onerror = () => non(new Error('lecteur')); document.head.append(s); });
   async function lireCapture(im, depuis) {
     if (!filRefuse) { try { return await lireDansFil(im, depuis); } catch (e) { if (e.message === 'remplacee') throw e; filRefuse = true; fil = null; } }
-    for (const [cle, f] of [['LocalOcr', 'lecture'], ['__ocradFactory', 'ocrad'], ['Lecteur', 'lecteur']]) if (!window[cle]) await chargerScript('assets/' + f + '.js' + VERSION);
-    await attendre(60); return window.Lecteur.lire(im, depuis);
+    for (const [cle, f] of [['LocalOcr', 'lecture'], ['__ocradFactory', 'ocrad'], ['Decalque', 'decalque'], ['Lecteur', 'lecteur']]) if (!window[cle]) await chargerScript('assets/' + f + '.js' + VERSION);
+    await window.Decalque.preparer(); await attendre(60); return window.Lecteur.lire(im, depuis);
   }
   async function pixels(blob, max, fond) {
     let bmp;
