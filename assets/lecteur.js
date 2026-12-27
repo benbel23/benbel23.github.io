@@ -163,6 +163,39 @@
     return { cases: cases.map(c => (c[0] ? { id: c[0].id, q: c[0].q, doute: c[0].q > .22 || !!(c[1] && c[1].q - c[0].q < .07), autres: c.slice(1).map(x => x.id) } : null)), trouves: bandeaux.map(b => b.ids), sur: lues / cases.length };
   }
 
+  // ---------- Voltorbe : un chiffre brouillé (une étoile du décor passe devant) se retrouve presque toujours avec les totaux ----------
+  // Les lignes et les colonnes ont le même total de points et le même nombre de Voltorbe, et une vraie grille doit exister.
+  // On garde la lecture la plus probable qui respecte tout ça ; on ne pose une question que si deux lectures se valent.
+  const MARGE = 14;
+  function trancherVoltorbe(g) {
+    const cartes = g.doubts.filter(d => d.card !== undefined);
+    const meilleures = j => {   // les totaux possibles, du plus probable au moins probable
+      let etats = new Map([[0, [{ cout: 0, v: [] }]]]);
+      for (const f of g.champs.filter(f => f.j === j)) {
+        const c = f.c && f.c.length ? f.c : Array.from({ length: j ? 6 : 16 }, (_, val) => ({ val, cost: 25 })), suite = new Map();
+        etats.forEach((l, ecart) => l.forEach(e => c.forEach(x => { const k = ecart + (f.k === 'rows' ? x.val : -x.val); if (!suite.has(k)) suite.set(k, []); suite.get(k).push({ cout: e.cout + x.cost, v: e.v.concat(x.val) }); })));
+        suite.forEach((l, k) => suite.set(k, l.sort((a, b) => a.cout - b.cout).slice(0, 20))); etats = suite;
+      }
+      return etats.get(0) || [];
+    };
+    let jeux = [{ cout: 0, known: g.known }];
+    cartes.slice(0, 3).forEach(d => { jeux = jeux.flatMap(k => d.options.map((v, i) => { const known = k.known.slice(); known[d.card] = v; return { cout: k.cout + (d.options.length > 2 ? 20 : i * 10), known }; })); });
+    const P = meilleures(0), Q = meilleures(1), tout = [];
+    for (const p of P) for (const q of Q) { let possible = true; for (let i = 0; i < 10 && possible; i++) possible = q.v[i] <= 5 && p.v[i] >= 5 - q.v[i] && p.v[i] <= 3 * (5 - q.v[i]); if (possible) for (const k of jeux) tout.push({ cout: p.cout + q.cout + k.cout, p: p.v, q: q.v, known: k.known }); }
+    tout.sort((a, b) => a.cout - b.cout);
+    const bons = []; let essais = 0;
+    for (const t of tout) {
+      if ((bons.length && t.cout > bons[0].cout + MARGE) || ++essais > 250) break;
+      const rows = [0, 1, 2, 3, 4].map(n => [t.p[n], t.q[n]]), cols = [5, 6, 7, 8, 9].map(n => [t.p[n], t.q[n]]);
+      if (root.Voltorbe.enumerate(rows, cols, t.known, 1).sols.length) bons.push({ cout: t.cout, rows, cols, known: t.known });
+    }
+    if (!bons.length) return g;
+    const m = bons[0], doubts = [], retrouves = [], lu = g.champs.map(f => (f.c && f.c.length ? f.c[0].val : null)); let n = 0;
+    for (const k of ['rows', 'cols']) for (let i = 0; i < 5; i++) for (const j of [0, 1]) { const options = [...new Set(bons.map(b => b[k][i][j]))]; if (options.length > 1) doubts.push({ k, idx: i, j, options }); else if (lu[n] !== m[k][i][j]) retrouves.push({ k, idx: i, j, v: m[k][i][j] }); n++; }
+    cartes.forEach(d => { const options = [...new Set(bons.map(b => b.known[d.card]))]; if (options.length > 1 || cartes.length > 3) doubts.push({ card: d.card, options: options.length > 1 ? options : d.options }); });
+    return { rows: m.rows, cols: m.cols, known: m.known, doubts, coherent: true, retrouves, ecart: bons[1] ? bons[1].cout - m.cout : 99 };
+  }
+
   // Chaque lecteur rend { sur: 0 à 1, ... } : à quel point on reconnaît ce jeu, et ce qui a été lu
   const LECTEURS = {
     cartodle(im) {
@@ -178,6 +211,7 @@
     voltorbe(im) {
       let g = null; try { g = root.LocalOcr.readVoltorbe(im.entiere); } catch (e) { g = null; }
       if (!g) return { sur: 0 };
+      if (g.champs) g = trancherVoltorbe(g);
       const lus = g.rows.concat(g.cols).flat().filter(x => x !== null && x !== undefined).length;
       return { sur: g.coherent ? 1 : lus / 20 * Math.max(0, 1 - g.doubts.length / 14), grille: g };
     },
@@ -219,6 +253,6 @@
     if (autre.sur > Math.max(r.sur, .45)) return autre;
     return r.sur >= MINI[depuis] ? r : { sur: 0 };
   }
-  root.Lecteur = { lire, deviner, LECTEURS, chercherBandes, reperer, lireCase };
+  root.Lecteur = { lire, deviner, LECTEURS, chercherBandes, reperer, lireCase, trancherVoltorbe };
   if (fil) root.onmessage = e => { const { n, im, depuis } = e.data; let r = null, erreur = null; try { r = lire(im, depuis); } catch (x) { erreur = String(x && x.message || x); } root.postMessage({ n, r, erreur }); };
 })(typeof window !== 'undefined' ? window : self);

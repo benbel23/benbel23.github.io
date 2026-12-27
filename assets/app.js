@@ -249,9 +249,11 @@
         + (r.doutes.length ? 'À vérifier : ' + r.doutes.map(i => D.cards[i][0] + ' (' + H.cardSet(i)[1] + ')').join(', ') + '.' : revus && !ajoutes ? 'Leurs couleurs sont à jour.' : 'Jette un œil aux couleurs avant de jouer.') };
     },
     voltorbe(r) {
-      const g = r.grille, n = g.doubts.length; S.vb = Object.assign(NEUF.vb(), { rows: g.rows, cols: g.cols, known: g.known, doubts: n ? g.doubts : [] }); change('vb'); remplirIndices();
-      return n ? { titre: 'Grille lue, avec ' + plural(n, 'doute', 'doutes'), texte: 'Vérifie ' + (n > 1 ? 'les nombres entourés' : 'le nombre entouré') + ' avant de jouer.' }
-        : g.coherent ? { titre: 'Grille lue', texte: 'Les totaux des lignes et des colonnes collent.' } : { titre: 'Lecture douteuse', texte: 'Les totaux ne collent pas. Vérifie les cases d’indice.' };
+      const g = r.grille, n = g.doubts.length, sauves = g.retrouves || []; S.vb = Object.assign(NEUF.vb(), { rows: g.rows, cols: g.cols, known: Array.from(g.known), doubts: n ? g.doubts : [] }); change('vb'); remplirIndices();
+      if (n) return { titre: 'Grille lue, avec ' + plural(n, 'doute', 'doutes'), texte: 'Vérifie ' + (n > 1 ? 'les nombres entourés' : 'le nombre entouré') + ' avant de jouer.' };
+      if (!g.coherent) return { titre: 'Lecture douteuse', texte: 'Les totaux ne collent pas. Vérifie les cases d’indice.' };
+      const dire = x => (x.k === 'rows' ? 'ligne ' : 'colonne ') + (x.idx + 1) + ', ' + (x.j ? x.v + ' Voltorbe' : plural(x.v, 'point', 'points'));
+      return { titre: 'Grille lue', texte: !sauves.length ? 'Les totaux des lignes et des colonnes collent.' : sauves.length < 3 ? (sauves.length > 1 ? 'Deux chiffres étaient brouillés, les totaux les ont retrouvés : ' : 'Un chiffre était brouillé, les totaux l’ont retrouvé : ') + enumere(sauves.map(dire)) + '.' : 'Plusieurs chiffres étaient brouillés, les totaux les ont retrouvés.' };
     },
     classeur(r) {
       // Le jeu a toujours une solution : si la lecture n'en donne pas, on essaie les autres lectures possibles des cartes
@@ -722,8 +724,8 @@
     for (let i = 0; i < 25; i++) {
       if (known[i]) continue; const c = cells[i], [n0, n1, n2, n3] = c.cnt;
       if (n0 === n) tuile(i, 'piege', 'V', '', 0, 'Voltorbe certain');
-      else if (n2 + n3 === n) { surs.push(i); const q = n2 === n ? '2' : n3 === n ? '3' : '2 ou 3'; tuile(i, 'brille', q, 'sûr', 0, q + ' garanti'); }
       else if (n1 === n) tuile(i, 'rien', '1', 'sans gain', 0, 'un 1 certain, rien à gagner');
+      else if (n0 === 0) { surs.push(i); const v = [1, 2, 3].filter(v => c.cnt[v] > 0), q = v.length > 2 ? '1 à 3' : v.join(' ou '); tuile(i, 'brille', q, 'sûr', 0, q + ', aucun risque'); }
       else if (n2 + n3 === 0) tuile(i, 'rien', pct(c.risk), 'sans gain', c.risk, 'seulement 1 ou Voltorbe, risque ' + pct(c.risk));
       else tuile(i, '', pct(c.risk), 'gain ' + pct(c.gain), c.risk, 'risque ' + pct(c.risk) + ', 2 ou 3 à ' + pct(c.gain));
     }
@@ -731,7 +733,7 @@
     if (finished) { direVb(el('h2', { text: 'Grille finie' }), el('p', { class: 'doux', text: 'Tous les 2 et les 3 sont retournés. Passe à la suivante.' }), el('div', { class: 'actions' }, el('button', { class: 'bouton', type: 'button', onclick: () => recommencer('vb', 'Nouvelle grille.') }, 'Nouvelle grille'))); return; }
     if (surs.length) {
       const nets = surs.filter(i => cells[i].cnt[2] === n || cells[i].cnt[3] === n);
-      direVb(el('h2', { text: surs.length > 1 ? 'Retourne les ' + surs.length + ' cartes qui brillent' : 'Retourne la carte qui brille' }), el('p', { text: surs.length > 1 ? 'Elles sont garanties, aucun risque.' : 'Elle est garantie, aucun risque.' }), el('p', { class: 'doux', text: 'Touche-les ensuite ici pour recopier leur chiffre. ' + grilles }),
+      direVb(el('h2', { text: surs.length > 1 ? 'Retourne les ' + surs.length + ' cartes qui brillent' : 'Retourne la carte qui brille' }), el('p', { text: surs.length > 1 ? 'Aucune ne peut être un Voltorbe.' : 'Elle ne peut pas être un Voltorbe.' }), el('p', { class: 'doux', text: (surs.length > 1 ? 'Colle ensuite une nouvelle capture, ou touche-les ici pour recopier leur chiffre. ' : 'Colle ensuite une nouvelle capture, ou touche-la ici pour recopier son chiffre. ') + grilles }),
         nets.length ? el('div', { class: 'actions' }, el('button', { class: 'bouton', type: 'button', onclick: () => { nets.forEach(i => { s.known[i] = cells[i].cnt[2] === n ? 2 : 3; }); change('vb'); } }, nets.length === surs.length ? (surs.length > 1 ? 'Je les ai retournées' : 'Je l’ai retournée') : 'J’ai retourné ' + (nets.length > 1 ? 'les ' + nets.length + ' dont le chiffre est connu' : 'celle dont le chiffre est connu'))) : null); return;
     }
     const meilleur = accepte => { let b = -1; for (let i = 0; i < 25; i++) { if (known[i]) continue; const c = cells[i]; if (!accepte(c)) continue; if (b < 0 || c.risk < cells[b].risk - 1e-9 || (Math.abs(c.risk - cells[b].risk) < 1e-9 && c.gain > cells[b].gain)) b = i; } return b; };

@@ -680,7 +680,7 @@ function ocrGrid(img, TPL, scaled) {
     const t = n < 5 ? crop(tx[5], ty[n]) : crop(tx[n - 5], ty[5]);
     const k = n < 5 ? 'rows' : 'cols', idx = n % 5;
     const ci = clueInfo(t);
-    let pc = null, pLow = false, vc = null, vLow = false;
+    let pc = null, pLow = false, vc = null, vLow = false, pTous = null, vTous = null;
     if (ci) {
       let tops = ci.tops;
       if (tops.length > 2) tops = tops.slice().sort((a, b) => b.n - a.n).slice(0, 2).sort((a, b) => a.x - b.x);
@@ -692,12 +692,13 @@ function ocrGrid(img, TPL, scaled) {
           if (val <= 15) pc.push({ val, cost: (a.dist - d[0].dist) + (b.dist - u[0].dist) });
         }
         pc.sort((x, y) => x.cost - y.cost);
+        pTous = d.flatMap(a => u.map(b => ({ val: a.k * 10 + b.k, cost: (a.dist - d[0].dist) + (b.dist - u[0].dist) }))).filter(x => x.val <= 15).sort((x, y) => x.cost - y.cost);
         if (!pc.length) pc = null;
         pLow = Math.max(ratio(d), ratio(u)) > LOW;
       }
-      if (ci.bot) { const b = near(botT, ci.bot, VOLS); vc = b.slice(0, 3).map(x => ({ val: x.k, cost: x.dist - b[0].dist })); vLow = ratio(b) > LOW; }
+      if (ci.bot) { const b = near(botT, ci.bot, VOLS); vc = b.slice(0, 3).map(x => ({ val: x.k, cost: x.dist - b[0].dist })); vLow = ratio(b) > LOW; vTous = b.map(x => ({ val: x.k, cost: x.dist - b[0].dist })); }
     }
-    fields.push({ k, idx, j: 0, cands: pc, low: pLow }, { k, idx, j: 1, cands: vc, low: vLow });
+    fields.push({ k, idx, j: 0, cands: pc, low: pLow, tous: pTous }, { k, idx, j: 1, cands: vc, low: vLow, tous: vTous });
   }
   const val = fields.map(f => (f.cands ? f.cands[0].val : null));
   const side = i => (fields[i].k === 'rows' ? 0 : 1);
@@ -765,7 +766,7 @@ function ocrGrid(img, TPL, scaled) {
   }
   const rows = [], cols = [];
   for (let n = 0; n < 10; n++) (n < 5 ? rows : cols).push([val[n * 2], val[n * 2 + 1]]);
-  return { rows, cols, known, doubts, coherent: coherent(val) };
+  return { rows, cols, known, doubts, coherent: coherent(val), champs: fields.map(f => ({ k: f.k, idx: f.idx, j: f.j, c: f.tous })) };
 }
 function resample(img, sx, sy, sw, sh, f) {
   const W = img.width, d = img.data, nw = Math.round(sw * f), nh = Math.round(sh * f), out = new Uint8ClampedArray(nw * nh * 4);
